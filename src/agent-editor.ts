@@ -235,7 +235,7 @@ export class AgentEditor {
       settings.extensions = { ...extensions, podman: this.hostExecution ? { executionEnvironment: 'host' } : { ...prior,
         executionEnvironment: 'container',
         ...(selected && { profile: { id: selected.profile.id, name: selected.profile.name, revision: selected.revision },
-          runtime: { network: selected.profile.network, containerUid: selected.profile.containerUid, containerGid: selected.profile.containerGid, env: [...selected.profile.env] },
+          runtime: { network: selected.profile.network, containerUid: selected.profile.containerUid, containerGid: selected.profile.containerGid, env: [...selected.profile.env], ...(selected.profile.options !== undefined && { options: selected.profile.options }) },
           image: selected.profile.image, imageInherited: false,
           configGrants: { readOnlyDirs: [...selected.profile.readOnlyDirs], readWriteDirs: [...selected.profile.readWriteDirs],
             readOnlyVolumes: [...selected.profile.readOnlyVolumes], readWriteVolumes: [...selected.profile.readWriteVolumes] } }),

@@ -56,6 +56,10 @@ test('reselecting a container profile clears inherited image provenance', () => 
   const editor = new AgentEditor(null, root, true, [], false, true);
   editor.selectProfile({ id: 'new', name: 'New', image: 'new:v1', network: 'none', containerUid: 2000, containerGid: 2000, env: [], cwd: '', readOnlyDirs: [], readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] }, 3);
   expect((editor.params().settings.extensions as any).podman).toMatchObject({ image: 'new:v1', imageInherited: false });
+  expect((editor.params().settings.extensions as any).podman.runtime).not.toHaveProperty('options');
+  const emptyOptions = new AgentEditor(null, root, true, [], false, true);
+  emptyOptions.selectProfile({ id: 'empty', name: 'Empty', image: 'empty:v1', options: '', network: 'none', containerUid: 2000, containerGid: 2000, env: [], cwd: '', readOnlyDirs: [], readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] }, 4);
+  expect((emptyOptions.params().settings.extensions as any).podman.runtime.options).toBe('');
 });
 
 test('session discovers plugin editor hints without plugin endpoints', async () => {

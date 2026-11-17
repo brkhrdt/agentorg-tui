@@ -117,7 +117,7 @@ export interface AgentProfile {
 }
 export interface ContainerGrantDefaults { readOnlyDirs: string[]; readWriteDirs: string[]; readOnlyVolumes: string[]; readWriteVolumes: string[] }
 export interface ContainerProfile {
-  id: string; name: string; image: string; network: 'pasta' | 'slirp4netns' | 'none'; containerUid: number; containerGid: number; env: string[];
+  id: string; name: string; image: string; options?: string; network: 'pasta' | 'slirp4netns' | 'none'; containerUid: number; containerGid: number; env: string[];
   cwd: string;
   readOnlyDirs: string[]; readWriteDirs: string[]; readOnlyVolumes: string[]; readWriteVolumes: string[];
 }
