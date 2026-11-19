@@ -34,7 +34,7 @@ function sameComposeIdentity(a: ComposeIdentity, b: ComposeIdentity): boolean {
   if (a.kind !== b.kind) return false;
   return a.kind === 'chat' ? a.id === (b as { kind: 'chat'; id: string }).id : a.agentId === (b as { kind: 'prompt'; agentId: string }).agentId;
 }
-type View = 'history-settings' | 'history-field' | 'settings-choice-setup' | 'settings-options' | 'settings-records' | 'server-settings' | 'server-group' | 'server-field' | 'server-confirm' | 'server-facts' | 'volume-destination' | 'structured' | 'structured-filter' | 'structured-raw' | 'entry-key' | 'entry-type' | 'entry-value' | 'keys' | 'tree' | 'view' | 'colors' | 'table-fields' | 'levels' | 'chat' | 'raw-events' | 'raw-event-json' | 'prompt' | 'agent-search' | 'agent-skills' | 'agent-skills-filter' | 'local-skill-path' | 'local-skill-confirm' | 'skill-details' | 'catalog-manager' | 'catalog-delete-confirm' | 'actions' | 'agent-edit' | 'agent-field' | 'harness-options' | 'image-scope' | 'confirm' | 'agent-info';
+type View = 'history-settings' | 'history-field' | 'settings-choice-setup' | 'settings-options' | 'settings-records' | 'server-settings' | 'server-group' | 'server-field' | 'server-confirm' | 'server-facts' | 'volume-destination' | 'volume-edit-confirm' | 'structured' | 'structured-filter' | 'structured-raw' | 'entry-key' | 'entry-type' | 'entry-value' | 'keys' | 'tree' | 'view' | 'colors' | 'table-fields' | 'levels' | 'chat' | 'raw-events' | 'raw-event-json' | 'prompt' | 'agent-search' | 'agent-skills' | 'agent-skills-filter' | 'local-skill-path' | 'local-skill-confirm' | 'skill-details' | 'catalog-manager' | 'catalog-delete-confirm' | 'actions' | 'agent-edit' | 'agent-field' | 'harness-options' | 'image-scope' | 'confirm' | 'agent-info';
 
 function urlLikeSkillSource(source: string): boolean { return /^[a-z][a-z0-9+.-]*:/i.test(source) || source.startsWith('//') || /^[^/\s]+@[^:\s]+:/.test(source); }
 function pathCompletionAllowed(source: string): boolean {
@@ -163,6 +163,7 @@ export class UI {
   private pathCandidates: PathCandidate[] = [];
   private volumeChoices: VolumeChoice[] = [];
   private pendingVolume?: VolumeChoice;
+  private pendingVolumeEdit?: { choice: VolumeChoice; expectedRevision: number; destination?: string; affectedAgents: string[]; returnView: 'settings-options' | 'structured'; returnIndex: number };
   private pathIndex = 0;
   private pathBase = '';
   private pathRequest = 0;
@@ -205,7 +206,7 @@ export class UI {
   private genericChoices: SettingsChoice[] = [];
   private pendingChoiceSetup?: SettingsChoice;
   private choiceLabel = '';
-  private choiceActions?: { choose(value: string): void; back(): void; manual?: () => void };
+  private choiceActions?: { choose(value: string): void; back(): void; manual?: () => void; edit?: (choice: SettingsChoice) => void };
   private editField?: AgentField;
   private optionField: 'harness' | 'provider' | 'model' = 'harness';
   private agentOptions: { value: string; label: string }[] = [];
@@ -306,7 +307,7 @@ export class UI {
       });
     }
     this.menu.on('keypress', (ch, key) => {
-      if (this.view !== 'structured' || !ch || key.ctrl || key.meta || !/^[^\x00-\x1f\x7f]$/u.test(ch) || 'aedS/?J'.includes(ch)) return;
+      if (this.view !== 'structured' || !ch || key.ctrl || key.meta || !/^[^\x00-\x1f\x7f]$/u.test(ch) || 'aedS/?Jm'.includes(ch)) return;
       this.input.setValue(ch); this.structured!.filter = ch;
       this.setView('structured-filter');
     });
@@ -382,6 +383,7 @@ export class UI {
     for (const input of [this.editorInput, this.composer]) {
       input.on('cancel', () => {
         if (this.view === 'agent-search') this.cancelAgentSearch();
+        else if (this.view === 'volume-destination' && this.pendingVolumeEdit) this.cancelVolumeEdit();
         else if (['volume-destination', 'entry-key', 'entry-value', 'structured-raw', 'structured-filter'].includes(this.view)) this.returnStructured();
         else if (this.view === 'agent-skills-filter') this.cancelSkillFilter();
         else if (this.view === 'local-skill-path' || this.view === 'local-skill-confirm') this.returnLocalSkill();
@@ -776,6 +778,7 @@ export class UI {
     ];
     if (this.view === 'structured') return [
       action('a', 'Add entry', () => this.openEntry(true)), action('e', 'Edit selected entry', () => this.openEntry(false)), action('enter', 'Edit selected entry', choose),
+      ...(this.volumeEditAvailable() ? [action('m', 'Edit server-wide container destination', () => { void this.beginVolumeEdit(); })] : []),
       action('d', 'Remove selected entry from draft', () => { const entry = this.structured?.entries()[this.menuIndex]; if (entry) { this.structured!.remove(entry.id); this.menuIndex = Math.max(0, this.menuIndex - 1); this.draw(); } }),
       action('/', 'Filter (all keys become text)', () => { this.input.setValue(this.structured!.filter); this.setView('structured-filter'); }),
       action('S', 'Stage list / map in settings draft', () => this.stageStructured()),
@@ -810,7 +813,7 @@ export class UI {
       action('z', 'Reset table fields to defaults', () => { this.settings.tableFields = [...DEFAULT_TABLE_FIELDS]; this.saveSettings(); this.draw(); }),
       back,
     ];
-    if (this.view === 'settings-options') return [action('enter', 'Choose option', choose), ...(this.choiceActions?.manual ? [action('m', 'Manual entry', () => this.choiceActions?.manual?.())] : []), action('escape', 'Back without selecting', () => this.choiceActions?.back())];
+    if (this.view === 'settings-options') return [action('enter', 'Choose option', choose), ...(this.choiceActions?.manual ? [action('m', 'Manual entry', () => this.choiceActions?.manual?.())] : []), ...(this.genericChoices.some(c => c.edit || c.locked) ? [action('e', 'Edit destination / inspect policy', () => { const c = this.genericChoices[this.menuIndex]; if (c?.edit) this.choiceActions?.edit?.(c); else this.showNotice(c?.locked ?? 'Destination cannot be edited'); })] : []), action('escape', 'Back without selecting', () => this.choiceActions?.back())];
     if (this.view === 'settings-records') return [action('a', this.records?.keys ? 'Choose server resource' : 'Add configuration', () => this.openRecord(true)), action('enter', 'Edit entry', choose), action('e', 'Edit entry', choose),
       action('d', 'Remove entry from draft', () => { this.records!.values.splice(this.menuIndex, 1); this.records!.keys?.splice(this.menuIndex, 1); this.menuIndex = Math.max(0, this.menuIndex - 1); this.draw(); }),
       action('S', 'Stage entries in server draft', () => this.finishRecords(true)), action('escape', 'Discard collection edits', () => this.finishRecords(false))];
@@ -823,6 +826,7 @@ export class UI {
       if (field) { this.serverEditor!.reset(field); this.draw(); }
     }), ...(!this.recordEditing ? [action('r', 'Discard draft and reload current settings', () => { void this.reloadServerGroup(); })] : []), action('escape', 'Discard draft / back', () => { if (this.recordEditing) { this.serverEditor = this.records!.parent; this.recordEditing = false; this.setView('settings-records'); } else this.setView('server-settings'); })];
     if (this.view === 'server-confirm') return [action('enter', 'Choose confirmation row', choose), action('y', 'Save server-wide changes', () => { void this.saveServerSettings(); }), action('n', 'Back to draft', () => this.setView('server-group')), action('escape', 'Back to draft', () => this.setView('server-group'))];
+    if (this.view === 'volume-edit-confirm') return [action('enter', 'Confirm destination update', () => { void this.saveVolumeEdit(); }), action('y', 'Save destination for all agents', () => { void this.saveVolumeEdit(); }), action('n', 'Cancel destination update', () => this.cancelVolumeEdit()), action('escape', 'Cancel destination update', () => this.cancelVolumeEdit())];
     if (this.view === 'confirm') return [action('enter', 'Choose selected confirmation row', choose), action('y', 'Confirm', () => { void this.runAction(); }), action('n', 'Cancel', () => this.setView('tree')), back];
     if (this.view === 'agent-edit') return [action('enter', 'Edit selected field / save row', choose), action('S', 'Save changes', () => { void this.saveAgent(); }), back];
     if (this.view === 'image-scope') return (['node', 'inherited', 'all'] as const).map((scope, index) => action(String(index + 1), ['This node only', 'Inheriting descendants', 'All descendants'][index]!, () => { void this.saveAgent(scope); })).concat([action('enter', 'Choose selected scope', choose), back]);
@@ -993,6 +997,7 @@ export class UI {
       const index = fieldIndex, back = () => { this.setView('server-group'); this.menuIndex = index + this.skillGroupOffset(); this.draw(); };
       void this.openChoices(field.label, () => field.choicesEndpoint ? this.session.settingsChoices(field.choicesEndpoint) : Promise.resolve(field.choices!.map(value => ({ value, label: value }))), {
         back, choose: value => { editor.stage(field, value); back(); },
+        edit: choice => { void this.beginVolumeEditChoice(choice); },
         ...(field.editor === 'text' ? { manual: () => { this.input.setValue(editor.values[field.key]!); this.setView('server-field'); } } : {}),
       }); return;
     }
@@ -1340,6 +1345,79 @@ export class UI {
       (this.view === 'entry-value' && ['directories', 'paths'].includes(this.structured?.spec.editor ?? '')));
   }
   private isVolumeField(): boolean { return !this.structuredServer && ['readOnlyVolumes', 'readWriteVolumes'].includes(this.structuredField ?? ''); }
+  private volumeEditAvailable(): boolean {
+    return (this.isVolumeField() || (this.structuredServer && !!this.serverField?.choicesEndpoint?.startsWith('podman.choices.volumes.')))
+      && typeof this.structured?.entries()[this.menuIndex]?.value === 'string' && this.session.podmanVolumesEnabled;
+  }
+  private async beginVolumeEdit(): Promise<void> {
+    const navigation = this.navigationGeneration, entry = this.structured?.entries()[this.menuIndex];
+    if (!entry || typeof entry.value !== 'string') return;
+    const choice = (await this.session.listVolumes()).find(v => v.name === entry.value);
+    if (this.navigationGeneration !== navigation || this.view !== 'structured') return;
+    if (!choice) { this.showNotice('Volume is no longer available; refresh the catalog.'); return; }
+    await this.beginVolumeEditChoice({ value: choice.name, label: choice.name, ...(choice.locked && { locked: choice.locked }) });
+  }
+  private async beginVolumeEditChoice(choice: SettingsChoice): Promise<void> {
+    const navigation = this.navigationGeneration;
+    const returnView = this.view === 'settings-options' ? 'settings-options' : 'structured';
+    const returnIndex = this.menuIndex;
+    try {
+      const volume = (await this.session.listVolumes()).find(v => v.name === choice.value);
+      if (this.navigationGeneration !== navigation) return;
+      if (!volume?.destination) throw new Error('Volume has no registered destination; configure it before editing.');
+      if (volume.locked || choice.locked) throw new Error(volume.locked ?? choice.locked!);
+      const group = (await this.session.loadServerSettings()).groups.find(g => g.namespace === 'podman');
+      if (this.navigationGeneration !== navigation) return;
+      if (!group) throw new Error('Podman server settings are unavailable; refresh before editing.');
+      const affectedAgents = [...this.session.store.agents.values()].filter(a => !a.removedAt && this.agentUsesVolume(a, volume.name)).map(a => a.name).sort();
+      this.pendingVolume = volume;
+      this.pendingVolumeEdit = { choice: volume, expectedRevision: group.revision, affectedAgents, returnView, returnIndex };
+      this.input.setValue(volume.destination);
+      this.setView('volume-destination');
+    } catch (error) { if (!this.closing && this.navigationGeneration === navigation) this.showNotice((error as Error).message); }
+  }
+  private agentUsesVolume(agent: Agent, name: string): boolean {
+    const has = (v: unknown) => Array.isArray(v) && v.includes(name);
+    let current: Agent | undefined = agent;
+    while (current) {
+      const podman = current.settings.extensions?.podman as Record<string, unknown> | undefined;
+      const config = podman?.configGrants as Record<string, unknown> | undefined;
+      if (has(podman?.readOnlyVolumes) || has(podman?.readWriteVolumes) || has(config?.readOnlyVolumes) || has(config?.readWriteVolumes)) return true;
+      current = current.parentId ? this.session.store.agents.get(current.parentId) : undefined;
+    }
+    return false;
+  }
+  private returnVolumeEdit(edit: { returnView: 'settings-options' | 'structured'; returnIndex: number }): void {
+    this.setView(edit.returnView); this.menuIndex = edit.returnIndex; this.draw();
+  }
+  private cancelVolumeEdit(): void {
+    const edit = this.pendingVolumeEdit;
+    if (!edit) return;
+    this.pendingVolumeEdit = undefined;
+    this.notice.setContent('Destination edit canceled; no server policy changed.');
+    this.returnVolumeEdit(edit);
+  }
+  private async rebaseRegistrationDraft(settingsRevision: number): Promise<boolean> {
+    const draft = this.recordEditing && this.records?.parent.group.namespace === 'podman' ? this.records.parent
+      : this.serverEditor?.group.namespace === 'podman' ? this.serverEditor : this.records?.parent.group.namespace === 'podman' ? this.records.parent : undefined;
+    if (!draft) return true;
+    const latest = (await this.session.loadServerSettings()).groups.find(group => group.namespace === 'podman');
+    return !!latest && draft.rebaseVolumeRegistration(latest, settingsRevision);
+  }
+  private async saveVolumeEdit(): Promise<void> {
+    const edit = this.pendingVolumeEdit;
+    if (!edit?.destination || this.sending) return;
+    this.sending = true;
+    try {
+      await this.session.updateVolume(edit.choice.name, edit.destination, edit.expectedRevision);
+      this.pendingVolumeEdit = undefined;
+      this.notice.setContent('Destination saved for future launches; existing agents were not restarted.');
+      // Leave any open settings draft's revision untouched: advancing it could
+      // turn a stale unrelated patch into a valid save.
+      this.returnVolumeEdit(edit);
+    } catch (error) { this.showNotice((error as Error).message); }
+    finally { this.sending = false; this.draw(); }
+  }
   private isVolumeInput(): boolean { return this.view === 'entry-value' && this.isVolumeField(); }
   private refreshVolumes(): void {
     const request = ++this.pathRequest;
@@ -2063,7 +2141,7 @@ export class UI {
       this.rawView.show(); this.rawView.focus();
     } else if (view === 'agent-info' || view === 'skill-details') {
       this.details.show(); this.details.focus();
-    } else if (['history-settings', 'settings-options', 'settings-records', 'server-settings', 'server-group', 'server-confirm', 'server-facts', 'structured', 'entry-type', 'keys', 'view', 'colors', 'table-fields', 'levels', 'agent-skills', 'local-skill-confirm', 'catalog-manager', 'catalog-delete-confirm', 'actions', 'agent-edit', 'harness-options', 'image-scope', 'confirm'].includes(view)) {
+    } else if (['history-settings', 'settings-options', 'settings-records', 'server-settings', 'server-group', 'server-confirm', 'server-facts', 'volume-edit-confirm', 'structured', 'entry-type', 'keys', 'view', 'colors', 'table-fields', 'levels', 'agent-skills', 'local-skill-confirm', 'catalog-manager', 'catalog-delete-confirm', 'actions', 'agent-edit', 'harness-options', 'image-scope', 'confirm'].includes(view)) {
       this.menu.show(); this.menu.focus();
     } else {
       if (view === 'chat') this.chat.show();
@@ -2094,12 +2172,19 @@ export class UI {
     }
     if (this.view === 'agent-skills-filter') { this.skillPicker && (this.skillPicker.filter = value); this.menuIndex = 0; this.setView('agent-skills'); this.draw(); return; }
     if (this.view === 'settings-choice-setup' && this.pendingChoiceSetup?.setup) {
-      const choice = this.pendingChoiceSetup, actions = this.choiceActions;
+      const choice = this.pendingChoiceSetup, actions = this.choiceActions, navigation = this.navigationGeneration;
       this.sending = true;
       try {
-        await this.session.setupChoice(choice.setup!, value.trim());
+        const registration = await this.session.setupChoice(choice.setup!, value.trim());
+        if (this.closing || this.navigationGeneration !== navigation) return;
+        let notice = 'Resource registered; stage and save the configuration to grant access.';
+        const settingsRevision = registration && typeof registration === 'object' ? (registration as any).settingsRevision : undefined;
+        if (typeof settingsRevision === 'number') {
+          try { if (!await this.rebaseRegistrationDraft(settingsRevision)) notice = 'Resource registered, but server settings also changed. Your draft was not rebased; refresh before saving.'; }
+          catch { notice = 'Resource registered, but settings could not be refreshed. Your draft was not rebased; refresh before saving.'; }
+        }
         if (!this.closing && this.view === 'settings-choice-setup' && this.choiceActions === actions) {
-          actions?.choose(choice.value); this.showNotice('Resource registered; stage and save the configuration to grant access.');
+          actions?.choose(choice.value); this.showNotice(notice);
         }
       } catch (error) { if (!this.closing && this.view === 'settings-choice-setup') this.showNotice((error as Error).message); }
       finally { this.sending = false; if (!this.closing && this.view === 'settings-choice-setup') { this.input.focus(); this.input.readInput(); } this.draw(); }
@@ -2113,15 +2198,24 @@ export class UI {
       } catch (error) { this.showNotice((error as Error).message); this.input.focus(); this.input.readInput(); }
       return;
     }
+    if (this.view === 'volume-destination' && this.pendingVolumeEdit) {
+      this.pendingVolumeEdit.destination = value.trim();
+      this.setView('volume-edit-confirm'); this.draw(); return;
+    }
     if (this.view === 'volume-destination' && this.pendingVolume && this.structured) {
       const editor = this.structured, choice = this.pendingVolume;
       this.sending = true;
       try {
-        await this.session.configureVolume(choice.name, value.trim());
+        const registration = await this.session.configureVolume(choice.name, value.trim());
         if (this.closing || this.structured !== editor || this.view !== 'volume-destination') return;
+        let registrationNotice = 'Destination registered; stage and save the list to grant access.';
+        if (typeof registration.settingsRevision === 'number') {
+          try { if (!await this.rebaseRegistrationDraft(registration.settingsRevision)) registrationNotice = 'Destination registered, but another settings change made this draft stale; refresh before saving.'; }
+          catch { registrationNotice = 'Destination registered, but settings could not be refreshed; refresh before saving.'; }
+        }
         editor.put(this.entry.id, this.entry.key, choice.name);
         this.returnStructured();
-        this.notice.setContent('Destination registered; stage and save the list to grant access.');
+        this.notice.setContent(registrationNotice);
       } catch (error) {
         if (!this.closing && this.view === 'volume-destination') this.showNotice((error as Error).message);
       } finally {
@@ -2311,7 +2405,8 @@ export class UI {
     const heading = this.view === 'history-settings' ? 'History cache · client preferences · changes saved automatically' :
       this.view === 'history-field' ? `Edit ${HISTORY_FIELDS[this.historyField!]} · positive integer` :
       this.view === 'structured' || this.view === 'structured-filter' ? `Edit ${structuredLabel} · ${this.structured?.filter ? `filter: ${this.structured.filter}` : 'list / map'} · S stages; ${this.structuredServer ? 'server' : 'agent'} Save applies` :
-      this.view === 'volume-destination' ? `Container destination · ${this.pendingVolume?.name} · e.g. /home/pi/.pi` :
+      this.view === 'volume-destination' ? (this.pendingVolumeEdit ? `Edit server-wide destination for ${this.pendingVolume?.name} · affects all agents` : `Container destination · ${this.pendingVolume?.name} · e.g. /home/pi/.pi`) :
+      this.view === 'volume-edit-confirm' ? 'Confirm destination update · global policy' :
       this.view === 'structured-raw' ? `Edit ${structuredLabel} · advanced JSON` :
       this.view === 'entry-type' ? `Edit ${structuredLabel} · value type` :
       this.view === 'entry-key' || this.view === 'entry-value' ? `Edit ${structuredLabel} · ${this.view === 'entry-key' ? 'name' : `value (${this.entry.type})`}` :
@@ -2364,7 +2459,12 @@ export class UI {
       this.form.setContent(`Name: ${this.entry.key || '(new entry)'}\nValue: ${this.entry.text || '(empty)'}\nEditing ${this.view === 'entry-key' ? 'name' : 'value'} below; Escape discards this entry.`);
       this.footer.setContent(this.isVolumeInput() ? ' Type to fuzzy-filter · ↑↓ select · Tab complete · Enter stage volume · Esc cancel' : this.isPathInput() ? ' ↑↓ select  Tab insert / descend  Space / Enter stage path  Ctrl+U clear  Esc discard entry' : ' Text entry · Enter next / stage entry  Ctrl+U clear  Esc discard entry');
     } else if (this.view === 'volume-destination') {
-      this.footer.setContent(' Absolute container path (not a host path) · Enter register and stage volume · Esc discard entry');
+      this.footer.setContent(this.pendingVolumeEdit ? ' Edit global destination · Enter review change  Esc cancel' : ' Absolute container path (not a host path) · Enter register and stage volume · Esc discard entry');
+    } else if (this.view === 'volume-edit-confirm') {
+      const edit = this.pendingVolumeEdit;
+      this.notice.setContent(`Update ${edit?.choice.name} from ${edit?.choice.destination} to ${edit?.destination}? Affects: ${edit?.affectedAgents.join(', ') || 'no current agents'}. Existing agents are not restarted.`);
+      this.menu.setItems(['Save destination', 'Cancel']); this.menu.select(0);
+      this.footer.setContent(' y / Enter save global policy · n / Esc cancel · future launches only');
     } else if (this.view === 'structured-raw') {
       this.footer.setContent(' Advanced JSON · Enter validate and stage  Ctrl+U clear  Esc discard raw edit');
     } else if (this.view === 'keys') {

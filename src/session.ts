@@ -138,25 +138,46 @@ export class Session extends EventEmitter {
     if (client !== this.client || this.stopped) throw new Error('Server disconnected; reload options');
     if (!Array.isArray(result.choices) || result.choices.some(c => typeof c.value !== 'string' || typeof c.label !== 'string' ||
       (c.defaults !== undefined && (!c.defaults || typeof c.defaults !== 'object' || Array.isArray(c.defaults))) ||
-      (c.setup && (!/^[a-z][a-z0-9.-]*$/.test(c.setup.endpoint) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(c.setup.inputKey) || ['__proto__', 'constructor', 'prototype'].includes(c.setup.inputKey) || typeof c.setup.label !== 'string' || !c.setup.params || typeof c.setup.params !== 'object' || Array.isArray(c.setup.params))))) throw new Error('Invalid option catalog');
+      (c.locked !== undefined && typeof c.locked !== 'string') ||
+      ([c.setup, c.edit].some(action => action && (!/^[a-z][a-z0-9.-]*$/.test(action.endpoint) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(action.inputKey) || ['__proto__', 'constructor', 'prototype'].includes(action.inputKey) || typeof action.label !== 'string' || !action.params || typeof action.params !== 'object' || Array.isArray(action.params)))))) throw new Error('Invalid option catalog');
     return result.choices;
   }
-  async setupChoice(setup: NonNullable<SettingsChoice['setup']>, value: string): Promise<void> {
+  async setupChoice(setup: NonNullable<SettingsChoice['setup']>, value: string): Promise<unknown> {
     if (!this.client || !this.status.startsWith('connected')) throw new Error('Server is not connected');
-    await this.client.request(setup.endpoint, { ...setup.params, [setup.inputKey]: value }, 30_000);
+    const client = this.client;
+    const result = await client.request<unknown>(setup.endpoint, { ...setup.params, [setup.inputKey]: value }, 30_000);
+    if (client !== this.client || this.stopped) throw new Error('Server disconnected after registration; refresh before retrying');
+    return result;
   }
   async listImages() { return this.settingsChoices(this.podmanImages); }
   private podmanModify = '';
   private podmanVolumes = '';
   private podmanConfigureVolume = '';
+  private podmanUpdateVolume = '';
   async configureVolume(name: string, destination: string): Promise<VolumeChoice> {
-    if (!this.client || !this.status.startsWith('connected') || !this.podmanConfigureVolume) throw new Error('Server volume destination configuration is not available');
-    return this.client.request<VolumeChoice>(this.podmanConfigureVolume, { name, destination });
+    const client = this.client;
+    if (!client || !this.status.startsWith('connected') || !this.podmanConfigureVolume) throw new Error('Server volume destination configuration is not available');
+    const result = await client.request<VolumeChoice>(this.podmanConfigureVolume, { name, destination }, 60_000);
+    if (client !== this.client || this.stopped) throw new Error('Server disconnected after registration; refresh before retrying');
+    return result;
+  }
+  async updateVolume(name: string, destination: string, expectedRevision: number): Promise<VolumeChoice> {
+    const client = this.client;
+    if (!client || !this.status.startsWith('connected') || !this.podmanUpdateVolume) throw new Error('Server volume destination editing is not available');
+    const result = await client.request<VolumeChoice>(this.podmanUpdateVolume, { name, destination, expectedRevision }, 60_000);
+    if (client !== this.client || this.stopped) throw new Error('Server disconnected after saving; refresh before retrying');
+    return result;
   }
   get podmanVolumesEnabled(): boolean { return !!this.podmanVolumes; }
   async listVolumes(): Promise<VolumeChoice[]> {
     if (!this.client || !this.status.startsWith('connected') || !this.podmanVolumes) throw new Error('Server volume discovery is not available');
-    const result = await this.client.request<{ volumes: VolumeChoice[] }>(this.podmanVolumes, {});
+    const client = this.client;
+    const result = await client.request<{ volumes: VolumeChoice[] }>(this.podmanVolumes, {});
+    if (client !== this.client || this.stopped) throw new Error('Server disconnected; reload volumes');
+    if (!result || !Array.isArray(result.volumes) || result.volumes.some(volume => !volume || typeof volume.name !== 'string' || !volume.name || volume.name.length > 128 ||
+      /[\u0000-\u001f\u007f]/.test(volume.name) || typeof volume.readOnly !== 'boolean' ||
+      (volume.destination !== undefined && (typeof volume.destination !== 'string' || /[\u0000-\u001f\u007f]/.test(volume.destination))) ||
+      (volume.description !== undefined && typeof volume.description !== 'string') || (volume.locked !== undefined && typeof volume.locked !== 'string'))) throw new Error('Invalid volume catalog');
     return result.volumes;
   }
   async completePath(input: string, base: string, kind: 'directory' | 'any' = 'directory', create = false): Promise<PathCompletion> {
@@ -233,12 +254,13 @@ export class Session extends EventEmitter {
       const plugin = snapshot.capabilities?.plugins?.[name] as { endpoints?: { profiles?: unknown } } | undefined;
       if (typeof plugin?.endpoints?.profiles === 'string') this.agentProfileEndpoints.set(name, plugin.endpoints.profiles);
     }
-    const podman = snapshot.capabilities?.plugins?.podman as { endpoints?: { modify?: string; volumes?: string; configureVolume?: string; profiles?: string; images?: string; defaults?: string }; modelDiscovery?: boolean } | undefined;
+    const podman = snapshot.capabilities?.plugins?.podman as { endpoints?: { modify?: string; volumes?: string; configureVolume?: string; updateVolume?: string; profiles?: string; images?: string; defaults?: string }; modelDiscovery?: boolean } | undefined;
     this.podmanEnabled = typeof podman?.endpoints?.modify === 'string';
     this.hostExecutionEnabled = (podman as { hostExecution?: { rootsOnly?: boolean } } | undefined)?.hostExecution?.rootsOnly === true;
     this.podmanModify = podman?.endpoints?.modify ?? '';
     this.podmanVolumes = podman?.endpoints?.volumes ?? '';
     this.podmanConfigureVolume = podman?.endpoints?.configureVolume ?? '';
+    this.podmanUpdateVolume = podman?.endpoints?.updateVolume ?? '';
     this.podmanProfiles = podman?.endpoints?.profiles ?? '';
     this.podmanImages = podman?.endpoints?.images ?? '';
     this.podmanDefaults = podman?.endpoints?.defaults ?? '';

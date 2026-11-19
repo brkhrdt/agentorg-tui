@@ -111,6 +111,8 @@ export interface SettingsChoice {
   defaults?: Record<string, unknown>;
   /** Explicit client-only setup needed before this resource can be selected. */
   setup?: { endpoint: string; params: Record<string, unknown>; inputKey: string; label: string };
+  edit?: { endpoint: string; params: Record<string, unknown>; inputKey: string; label: string };
+  locked?: string;
 }
 export interface AgentProfile {
   id: string; name: string; harness: string; revision?: number; provider?: string; model?: string; options: Record<string, unknown>;

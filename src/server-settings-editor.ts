@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { ServerSettingsField, ServerSettingsGroup } from './protocol.js';
 import { parseTyped, valueText } from './structured-editor.js';
 
@@ -17,6 +18,24 @@ export class ServerSettingsEditor {
     }));
   }
   get fields(): ServerSettingsField[] { return this.group.fields.filter(field => !field.deprecated); }
+  /** Rebase only the exact, one-revision registration side effect; never absorb peer edits. */
+  rebaseVolumeRegistration(group: ServerSettingsGroup, expectedRevision: number): boolean {
+    if (this.group.namespace !== 'podman' || group.namespace !== 'podman' || group.revision !== expectedRevision || group.revision !== this.group.revision + 1) return false;
+    const sameExceptRegistration = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+      keys.delete('volumeRegistrations');
+      return [...keys].every(key => isDeepStrictEqual(a[key], b[key]));
+    };
+    if (group.version !== this.group.version || !sameExceptRegistration(this.group.values, group.values) || !sameExceptRegistration(this.group.effective, group.effective) ||
+      !isDeepStrictEqual(this.group.defaults, group.defaults) ||
+      !isDeepStrictEqual(this.group.overridden.filter(key => key !== 'volumeRegistrations'), group.overridden.filter(key => key !== 'volumeRegistrations')) ||
+      !isDeepStrictEqual(this.group.restartRequired, group.restartRequired)) return false;
+    this.group.revision = group.revision;
+    this.group.values = structuredClone(group.values);
+    this.group.effective = structuredClone(group.effective);
+    this.group.restartRequired = [...group.restartRequired];
+    return true;
+  }
   private parse(field: ServerSettingsField, text: string): unknown {
     const value = parseTyped(text, field.editor === 'text' || field.editor === 'select' ? 'string' : field.editor === 'number' ? 'number' : field.editor === 'boolean' ? 'boolean' : 'json');
     if (field.editor === 'number' && ((field.min !== undefined && (value as number) < field.min) || (field.max !== undefined && (value as number) > field.max))) throw new Error(`Value must be between ${field.min ?? '−∞'} and ${field.max ?? '∞'}`);

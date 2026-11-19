@@ -26,7 +26,7 @@ export async function mockServer(handler: (socket: Socket, request: any) => void
   const path = join(directory, 'server.sock');
   const sockets = new Set<Socket>();
   const server = createServer(socket => {
-    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => {});
     socket.setEncoding('utf8');
     let buffer = '';
     socket.on('data', chunk => {

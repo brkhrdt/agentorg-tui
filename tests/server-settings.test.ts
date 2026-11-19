@@ -64,6 +64,22 @@ test('server draft separates resets, list deletion and revision-fenced patches f
   expect(group.values.maxDepth).toBe(8);
 });
 
+test('registration revision rebase accepts only the isolated one-field side effect, never peer edits', () => {
+  const base = demo(); base.namespace = 'podman'; base.values.volumeRegistrations = {}; base.defaults.volumeRegistrations = {}; base.effective.volumeRegistrations = {};
+  base.fields.push({ key: 'volumeRegistrations', label: 'Registrations', editor: 'object-map', effect: 'future-launch', deprecated: true });
+  const editor = new ServerSettingsEditor(base); editor.stage(editor.fields[0]!, '[{"id":"draft"}]');
+  const registration = structuredClone(base); registration.revision = 1;
+  registration.values.volumeRegistrations = { pi: { destination: '/home/pi/.pi', readOnly: false } };
+  registration.effective.volumeRegistrations = structuredClone(registration.values.volumeRegistrations);
+  expect(editor.rebaseVolumeRegistration(registration, 1)).toBe(true);
+  expect(editor.params()).toMatchObject({ expectedRevision: 1, patch: { entries: [{ id: 'draft' }] } });
+  const overrideChange = structuredClone(registration); overrideChange.revision = 2; overrideChange.overridden = ['mode'];
+  expect(editor.rebaseVolumeRegistration(overrideChange, 2)).toBe(false);
+  const peerChange = structuredClone(registration); peerChange.revision = 2; peerChange.values.mode = 'fast';
+  expect(editor.rebaseVolumeRegistration(peerChange, 2)).toBe(false);
+  expect(editor.params().expectedRevision).toBe(1);
+});
+
 test('deprecated public compatibility fields are retained but omitted from normal form rows and patches', () => {
   const group = demo(); group.fields[1]!.deprecated = true;
   const editor = new ServerSettingsEditor(group);

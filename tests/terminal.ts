@@ -10,6 +10,8 @@ export function terminalClient(socket: string, directory: string, { cols = 120, 
     cwd: join(import.meta.dirname, '..'), env: { ...process.env, TERM: 'xterm-256color', LANG: 'C.UTF-8' }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   child.stdout.on('data', data => terminal.write(data));
+  // Shutdown races can reset pseudo-terminal pipes after the child has exited.
+  for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on('error', () => {});
   const screen = () => Array.from({ length: rows }, (_, i) => terminal.buffer.active.getLine(i)?.translateToString(true) ?? '').join('\n');
   const keys = (text: string) => child.stdin.write(text);
   return {

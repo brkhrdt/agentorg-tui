@@ -295,10 +295,14 @@ Destination/description hints distinguish choices. Any existing plain local host
 volume is discoverable without plugin configuration or a server restart. If it has
 no destination yet, the editor asks for an absolute container path (e.g.
 `/home/pi/.pi`) and registers it through the trusted client endpoint; this alone
-grants no agent access. No local Podman installation or JSON entry is needed.
-Discovery/registration errors preserve drafts. Volumes are persistent shared
-stores (including any credentials), not private per-agent sessions; RO prevents
-writes, not reads.
+grants no agent access. Press **m** on an existing granted volume to edit its
+server-wide destination. The TUI shows current users, asks for explicit confirmation,
+uses the current settings revision, and never restarts agents. Operator-managed
+mappings are locked and explained. A concurrent server-settings change causes a
+conflict; refresh rather than advancing a stale draft revision. No local Podman
+installation or JSON entry is needed. Discovery/registration errors preserve drafts.
+Volumes are persistent shared stores (including any credentials), not private
+per-agent sessions; RO prevents writes, not reads.
 
 Directory grants use the same reusable list editor. Empty lists request no extra
 grants; configured mounts remain mandatory. Add/edit shows server directory

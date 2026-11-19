@@ -124,6 +124,22 @@ test('volume discovery uses the advertised server endpoint, never local Podman',
   } finally { session.close(); await running; await mock.close(); }
 });
 
+test('session sends explicit volume edits with settings revision and rejects stale server connections', async () => {
+  const requests: any[] = [];
+  const mock = await mockServer((socket, request) => {
+    requests.push(request);
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [], operations: [], capabilities: { plugins: { podman: { endpoints: { volumes: 'podman.volumes', updateVolume: 'podman.volume.update' } } } } });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 1, latestSeq: 0, expired: false });
+    else if (request.method === 'podman.volume.update') respond(socket, request.id, { name: 'pi', destination: '/home/pi/new', readOnly: false });
+  });
+  const session = new Session(mock.path); const running = session.run();
+  try {
+    await waitFor(() => session.status === 'connected');
+    await expect(session.updateVolume('pi', '/home/pi/new', 9)).resolves.toMatchObject({ destination: '/home/pi/new' });
+    expect(requests.find(r => r.method === 'podman.volume.update')?.params).toEqual({ name: 'pi', destination: '/home/pi/new', expectedRevision: 9 });
+  } finally { session.close(); await running; await mock.close(); }
+});
+
 test('terminal volumes support fuzzy choices, arrow selection, Tab/Enter staging, removal and fail-closed discovery', async () => {
   const root = agent('root', null, { name: 'volume-root', settings: { harness: 'fixture', cwd: '/project', extensions: { podman: { readOnlyDirs: ['/project'], readOnlyVolumes: ['claude'], readWriteVolumes: [] }, other: { preserved: true } } } });
   const changes: any[] = []; let fail = false, discovers = 0;
@@ -155,6 +171,65 @@ test('terminal volumes support fuzzy choices, arrow selection, Tab/Enter staging
     await waitFor(() => changes.length === 1);
     expect(changes[0].settings.extensions).toMatchObject({ other: { preserved: true }, podman: { readOnlyDirs: ['/project'], readOnlyVolumes: ['pi-main'], readWriteVolumes: [] } });
     expect(discovers).toBeGreaterThan(3);
+  } finally { await ui.close(); await mock.close(); }
+}, 30_000);
+
+test('terminal users can explicitly edit a registered volume destination with revision and global impact confirmation', async () => {
+  const root = agent('root', null, { name: 'volume-edit-root', settings: { harness: 'fixture', cwd: '/project', extensions: { podman: { readWriteDirs: ['/project'], readOnlyVolumes: ['pi'], readWriteVolumes: [] } } } });
+  const updates: any[] = []; let locked = false;
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [root], operations: [], capabilities: {
+      harnesses: ['fixture'], serverSettings: { version: 1, groups: [], endpoints: { list: 'organization.settings.list', get: 'organization.settings.get', update: 'organization.settings.update' } },
+      plugins: { podman: { endpoints: { modify: 'podman.modify', volumes: 'podman.volumes', updateVolume: 'podman.volume.update' } } },
+      settingsEditors: { podman: { fields: [{ key: 'readOnlyVolumes', editor: 'list' }] } },
+    } });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 1, latestSeq: 0, expired: false });
+    else if (request.method === 'organization.settings.list') respond(socket, request.id, { groups: [{ namespace: 'podman', revision: 9, fields: [], values: {}, defaults: {}, effective: {}, overridden: [], restartRequired: [] }], facts: { cwd: '/project', dataDir: '/data', socketPath: '/socket', harnesses: [], plugins: [] } });
+    else if (request.method === 'podman.volumes') respond(socket, request.id, { volumes: [{ name: 'pi', destination: '/home/pi/.pi', readOnly: false, ...(locked && { locked: 'Destination controlled by operator policy' }) }] });
+    else if (request.method === 'podman.volume.update') { updates.push(request.params); respond(socket, request.id, { name: 'pi', destination: request.params.destination, readOnly: false }); }
+  });
+  const ui = terminalClient(mock.path, mock.directory); const { keys, visible, screen } = ui;
+  try {
+    await visible('volume-edit-root'); keys('e'); await visible('Modify agent');
+    keys('\x1b[B'.repeat(11) + '\r'); await visible('Edit readOnlyVolumes · list / map');
+    keys('m'); await visible('Edit server-wide destination for pi');
+    expect(screen()).toContain('affects all agents');
+    keys('\x15/home/pi/canceled\r'); await visible('Confirm destination update'); keys('n'); await visible('Edit readOnlyVolumes · list / map');
+    expect(updates).toHaveLength(0);
+    locked = true; keys('m'); await visible('Destination controlled by operator policy'); expect(updates).toHaveLength(0);
+    locked = false; keys('m'); await visible('Edit server-wide destination for pi');
+    keys('\x15/home/pi/.codex\r'); await visible('Confirm destination update');
+    expect(screen()).toContain('volume-edit-root');
+    keys('y'); await visible('Destination saved for future launches');
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toEqual({ name: 'pi', destination: '/home/pi/.codex', expectedRevision: 9 });
+  } finally { await ui.close(); await mock.close(); }
+}, 30_000);
+
+test('server defaults volume list also exposes the explicit global destination edit action', async () => {
+  const group: any = { namespace: 'podman', title: 'Podman containers', plugin: 'podman', version: 6, revision: 4,
+    fields: [{ key: 'readOnlyVolumes', label: 'Read-only volumes', editor: 'list', choicesEndpoint: 'podman.choices.volumes.ro', effect: 'future-launch' }],
+    defaults: { readOnlyVolumes: ['pi'] }, values: { readOnlyVolumes: ['pi'] }, effective: { readOnlyVolumes: ['pi'] }, overridden: [], restartRequired: [] };
+  const updates: any[] = [];
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [], operations: [], capabilities: {
+      serverSettings: { version: 1, groups: [], endpoints: { list: 'organization.settings.list', get: 'organization.settings.get', update: 'organization.settings.update' } },
+      plugins: { podman: { endpoints: { volumes: 'podman.volumes', updateVolume: 'podman.volume.update' } } },
+    } });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 1, latestSeq: 0, expired: false });
+    else if (request.method === 'organization.settings.list') respond(socket, request.id, { groups: [group], facts: { cwd: '/project', dataDir: '/data', socketPath: '/socket', harnesses: [], plugins: [] } });
+    else if (request.method === 'podman.volumes') respond(socket, request.id, { volumes: [{ name: 'pi', destination: '/home/pi/.pi', readOnly: false }] });
+    else if (request.method === 'podman.volume.update') { updates.push(request.params); respond(socket, request.id, { name: 'pi', destination: request.params.destination }); }
+  });
+  const ui = terminalClient(mock.path, mock.directory); const { keys, visible } = ui;
+  try {
+    await visible('connected'); keys('v'); keys('s'); await visible('Podman containers');
+    keys('\x1b[B\r'); await visible('server-wide');
+    keys('\r'); await visible('Edit Read-only volumes · list / map');
+    keys('m'); await visible('Edit server-wide destination for pi');
+    keys('\x15/home/pi/global\r'); await visible('Confirm destination update'); keys('y');
+    await visible('Destination saved for future launches');
+    expect(updates[0]).toEqual({ name: 'pi', destination: '/home/pi/global', expectedRevision: 4 });
   } finally { await ui.close(); await mock.close(); }
 }, 30_000);
 
