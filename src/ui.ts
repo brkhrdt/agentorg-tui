@@ -826,7 +826,7 @@ export class UI {
       if (field) { this.serverEditor!.reset(field); this.draw(); }
     }), ...(!this.recordEditing ? [action('r', 'Discard draft and reload current settings', () => { void this.reloadServerGroup(); })] : []), action('escape', 'Discard draft / back', () => { if (this.recordEditing) { this.serverEditor = this.records!.parent; this.recordEditing = false; this.setView('settings-records'); } else this.setView('server-settings'); })];
     if (this.view === 'server-confirm') return [action('enter', 'Choose confirmation row', choose), action('y', 'Save server-wide changes', () => { void this.saveServerSettings(); }), action('n', 'Back to draft', () => this.setView('server-group')), action('escape', 'Back to draft', () => this.setView('server-group'))];
-    if (this.view === 'volume-edit-confirm') return [action('enter', 'Confirm destination update', () => { void this.saveVolumeEdit(); }), action('y', 'Save destination for all agents', () => { void this.saveVolumeEdit(); }), action('n', 'Cancel destination update', () => this.cancelVolumeEdit()), action('escape', 'Cancel destination update', () => this.cancelVolumeEdit())];
+    if (this.view === 'volume-edit-confirm') return [action('enter', 'Choose confirmation row', () => { if (this.menuIndex === 0) void this.saveVolumeEdit(); else this.cancelVolumeEdit(); }), action('y', 'Save destination for all agents', () => { void this.saveVolumeEdit(); }), action('n', 'Cancel destination update', () => this.cancelVolumeEdit()), action('escape', 'Cancel destination update', () => this.cancelVolumeEdit())];
     if (this.view === 'confirm') return [action('enter', 'Choose selected confirmation row', choose), action('y', 'Confirm', () => { void this.runAction(); }), action('n', 'Cancel', () => this.setView('tree')), back];
     if (this.view === 'agent-edit') return [action('enter', 'Edit selected field / save row', choose), action('S', 'Save changes', () => { void this.saveAgent(); }), back];
     if (this.view === 'image-scope') return (['node', 'inherited', 'all'] as const).map((scope, index) => action(String(index + 1), ['This node only', 'Inheriting descendants', 'All descendants'][index]!, () => { void this.saveAgent(scope); })).concat([action('enter', 'Choose selected scope', choose), back]);
@@ -1352,10 +1352,14 @@ export class UI {
   private async beginVolumeEdit(): Promise<void> {
     const navigation = this.navigationGeneration, entry = this.structured?.entries()[this.menuIndex];
     if (!entry || typeof entry.value !== 'string') return;
-    const choice = (await this.session.listVolumes()).find(v => v.name === entry.value);
-    if (this.navigationGeneration !== navigation || this.view !== 'structured') return;
-    if (!choice) { this.showNotice('Volume is no longer available; refresh the catalog.'); return; }
-    await this.beginVolumeEditChoice({ value: choice.name, label: choice.name, ...(choice.locked && { locked: choice.locked }) });
+    try {
+      const choice = (await this.session.listVolumes()).find(v => v.name === entry.value);
+      if (this.navigationGeneration !== navigation || this.view !== 'structured') return;
+      if (!choice) { this.showNotice('Volume is no longer available; refresh the catalog.'); return; }
+      await this.beginVolumeEditChoice({ value: choice.name, label: choice.name, ...(choice.locked && { locked: choice.locked }) });
+    } catch (error) {
+      if (!this.closing && this.navigationGeneration === navigation && this.view === 'structured') this.showNotice((error as Error).message);
+    }
   }
   private async beginVolumeEditChoice(choice: SettingsChoice): Promise<void> {
     const navigation = this.navigationGeneration;
@@ -1369,10 +1373,18 @@ export class UI {
       const group = (await this.session.loadServerSettings()).groups.find(g => g.namespace === 'podman');
       if (this.navigationGeneration !== navigation) return;
       if (!group) throw new Error('Podman server settings are unavailable; refresh before editing.');
+      const operatorMappings = group.effective.volumes as Record<string, unknown> | undefined;
+      const registrations = group.effective.volumeRegistrations as Record<string, unknown> | undefined;
+      const mapping = operatorMappings && typeof operatorMappings === 'object' && !Array.isArray(operatorMappings) && Object.hasOwn(operatorMappings, volume.name)
+        ? operatorMappings[volume.name]
+        : registrations && typeof registrations === 'object' && !Array.isArray(registrations) ? registrations[volume.name] : undefined;
+      const mappingRecord = mapping && typeof mapping === 'object' && !Array.isArray(mapping) ? mapping as Record<string, unknown> : undefined;
+      if (typeof mappingRecord?.destination !== 'string') throw new Error('Volume destination is unavailable in current server settings; refresh before editing.');
       const affectedAgents = [...this.session.store.agents.values()].filter(a => !a.removedAt && this.agentUsesVolume(a, volume.name)).map(a => a.name).sort();
-      this.pendingVolume = volume;
-      this.pendingVolumeEdit = { choice: volume, expectedRevision: group.revision, affectedAgents, returnView, returnIndex };
-      this.input.setValue(volume.destination);
+      const currentVolume = { ...volume, destination: mappingRecord.destination };
+      this.pendingVolume = currentVolume;
+      this.pendingVolumeEdit = { choice: currentVolume, expectedRevision: group.revision, affectedAgents, returnView, returnIndex };
+      this.input.setValue(mappingRecord.destination);
       this.setView('volume-destination');
     } catch (error) { if (!this.closing && this.navigationGeneration === navigation) this.showNotice((error as Error).message); }
   }
