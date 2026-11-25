@@ -1,8 +1,9 @@
 {
   "name": "org-tui",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
+  "bin": { "org-tui": "./bin/org-tui.js" },
+  "files": ["bin/", "src/", "README.md"],
   "description": "Terminal client for the Agent Organization Server",
   "engines": {
     "node": ">=22.14.0"
@@ -16,6 +17,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "tsx": "^4.23.15",
     "blessed": "^0.1.81",
     "marked": "^15.0.12",
     "marked-terminal": "^7.3.0",
