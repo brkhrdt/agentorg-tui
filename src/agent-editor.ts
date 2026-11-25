@@ -23,6 +23,7 @@ export class AgentEditor {
   }
   private selectedProfile?: { profile: ContainerProfile; revision: number };
   private directoryExtras?: { readOnlyDirs: Set<string>; readWriteDirs: Set<string> };
+  private directoryExtrasValid = true;
   private selectedAgentProfile?: AgentProfile;
   private agentBase?: { provider?: string; model?: string; options: Record<string, unknown> };
   private agentLabel = '';
@@ -35,7 +36,7 @@ export class AgentEditor {
   private readonly volumesEnabled: boolean;
   private readonly pluginSpecs = new Map<AgentField, PluginField>();
   private readonly explicit = new Set<AgentField>();
-  constructor(readonly parentId: string | null, agent?: Agent, podmanEnabled = false, pluginFields: PluginField[] = [], volumesEnabled = false, profilesEnabled = false, private readonly agentProfilesEnabled = false, options?: { skills?: { namespace: string; catalog: Skill[] } }, hostExecutionEnabled = false) {
+  constructor(readonly parentId: string | null, agent?: Agent, podmanEnabled = false, pluginFields: PluginField[] = [], volumesEnabled = false, profilesEnabled = false, private readonly agentProfilesEnabled = false, options?: { skills?: { namespace: string; catalog: Skill[] } }, hostExecutionEnabled = false, private readonly directoryExtrasEnabled = false) {
     this.podmanEnabled = podmanEnabled || !!agent?.settings.extensions?.podman;
     this.hostExecutionEnabled = hostExecutionEnabled && parentId === null;
     this.hostExecution = agent ? (agent.settings.extensions?.podman as { executionEnvironment?: string } | undefined)?.executionEnvironment === 'host' : this.hostExecutionEnabled;
@@ -60,7 +61,7 @@ export class AgentEditor {
       return [field, maps.has(field) ? JSON.stringify(value ?? {}) : String(value ?? '')];
     })) as Record<AgentField, string>;
     if (this.skillDraft) this.values.skills = this.display('skills');
-    const podman = agent?.settings.extensions?.podman as { image?: string | null; profile?: { id?: string; name?: string }; readOnlyDirs?: string[]; readWriteDirs?: string[]; readOnlyVolumes?: string[]; readWriteVolumes?: string[] } | undefined;
+    const podman = agent?.settings.extensions?.podman as { image?: string | null; profile?: { id?: string; name?: string }; configGrants?: Record<string, unknown>; directoryExtras?: unknown; readOnlyDirs?: unknown; readWriteDirs?: unknown; readOnlyVolumes?: string[]; readWriteVolumes?: string[] } | undefined;
     this.values.thinking = String((agent?.settings.options as Record<string, unknown> | undefined)?.thinking ?? '');
     const piProfile = (agent?.settings.extensions?.pi as { profile?: { name?: string } } | undefined)?.profile;
     if (piProfile) this.agentLabel = `${agent?.settings.harness} — ${piProfile.name ?? 'Default'}`;
@@ -69,10 +70,21 @@ export class AgentEditor {
     this.values.readWriteDirs = JSON.stringify(podman?.readWriteDirs ?? []);
     this.values.readOnlyVolumes = JSON.stringify(podman?.readOnlyVolumes ?? []);
     this.values.readWriteVolumes = JSON.stringify(podman?.readWriteVolumes ?? []);
-    const configGrants = (podman as Record<string, unknown> | undefined)?.configGrants as Record<string, unknown> | undefined;
-    const initialExtras = (field: 'readOnlyDirs' | 'readWriteDirs'): Set<string> => {
-      const defaults = new Set(Array.isArray(configGrants?.[field]) ? configGrants[field] as string[] : []);
-      return new Set((podman?.[field] ?? []).filter(path => !defaults.has(path)));
+    const dirs = ['readOnlyDirs', 'readWriteDirs'] as const;
+    const isPaths = (value: unknown): value is string[] => Array.isArray(value) && value.every(path => typeof path === 'string' && !!path.trim());
+    const effective = Object.fromEntries(dirs.map(field => [field, podman?.[field] ?? []])) as Record<typeof dirs[number], unknown>;
+    const metadata = podman?.directoryExtras as Record<string, unknown> | undefined;
+    const metadataValid = metadata === undefined || (!!metadata && typeof metadata === 'object' && !Array.isArray(metadata) && isPaths(metadata.readOnlyDirs) && isPaths(metadata.readWriteDirs) &&
+      metadata.readOnlyDirs.every(path => isPaths(effective.readOnlyDirs) && (effective.readOnlyDirs as string[]).includes(path)) &&
+      metadata.readWriteDirs.every(path => isPaths(effective.readWriteDirs) && (effective.readWriteDirs as string[]).includes(path)));
+    const config = podman?.configGrants as Record<string, unknown> | undefined;
+    this.directoryExtrasValid = metadataValid && dirs.every(field => isPaths(effective[field]) && (config?.[field] === undefined || isPaths(config[field])));
+    const legacyDefaults = podman?.profile && !config ? effective : undefined;
+    const initialExtras = (field: typeof dirs[number]): Set<string> => {
+      const validMetadata = metadataValid && metadata !== undefined && isPaths(metadata[field]) ? metadata[field] as string[] : undefined;
+      if (this.directoryExtrasEnabled && validMetadata) return new Set(validMetadata);
+      const baseline = config?.[field] ?? legacyDefaults?.[field] ?? [];
+      return new Set(isPaths(effective[field]) && isPaths(baseline) ? (effective[field] as string[]).filter(path => !(baseline as string[]).includes(path)) : []);
     };
     this.directoryExtras = { readOnlyDirs: initialExtras('readOnlyDirs'), readWriteDirs: initialExtras('readWriteDirs') };
     for (const [field, spec] of this.pluginSpecs) {
@@ -144,9 +156,11 @@ export class AgentEditor {
   selectHost(): void {
     if (!this.hostExecutionEnabled) throw new Error('Host execution is available only for root agents');
     this.hostExecution = true; this.selectedProfile = undefined; this.values.container = 'Host';
+    this.directoryExtras = { readOnlyDirs: new Set(), readWriteDirs: new Set() }; this.directoryExtrasValid = true;
     for (const field of PODMAN_FIELDS) this.values[field] = field.endsWith('Dirs') || field.endsWith('Volumes') ? '[]' : '';
   }
   selectProfile(profile: ContainerProfile, revision: number): void {
+    if (!this.directoryExtrasValid) throw new Error('Saved directory grant data is invalid; review Podman directory grants before selecting a profile');
     const cloned = structuredClone(profile);
     const parseDirs = (text: string, field: typeof PODMAN_FIELDS[number]): string[] => {
       let value: unknown;
@@ -160,7 +174,7 @@ export class AgentEditor {
       if (!Array.isArray(cloned[field]) || cloned[field].some(path => typeof path !== 'string' || !path.trim())) throw new Error(`${field} must be a JSON array of paths`);
     }
     const prior = this.agentId ? (JSON.parse(this.original.extensions).podman ?? {}) as Record<string, unknown> : {};
-    const baseline = this.selectedProfile?.profile ?? prior.configGrants ?? {};
+    const baseline = this.selectedProfile?.profile ?? prior.configGrants ?? (prior.profile ? { readOnlyDirs: prior.readOnlyDirs, readWriteDirs: prior.readWriteDirs } : {});
     const extras = { ...this.directoryExtras! };
     for (const field of dirs) {
       const oldDefaults = this.selectedProfile ? this.selectedProfile.profile[field] : (baseline as any)[field] ?? [];
@@ -178,6 +192,22 @@ export class AgentEditor {
     if (profile.cwd) this.values.cwd = profile.cwd;
     for (const field of dirs) this.values[field] = JSON.stringify(next[field]);
     for (const field of ['readOnlyVolumes', 'readWriteVolumes'] as const) this.values[field] = JSON.stringify(cloned[field]);
+  }
+  private computeDirectoryExtras(prior: Record<string, unknown>, readOnlyDirs: string[], readWriteDirs: string[]) {
+    if (!this.directoryExtrasValid || !this.directoryExtras) throw new Error('Saved directory grant data is invalid; review Podman directory grants before saving');
+    const values = { readOnlyDirs, readWriteDirs };
+    const result = { readOnlyDirs: [] as string[], readWriteDirs: [] as string[] };
+    for (const field of ['readOnlyDirs', 'readWriteDirs'] as const) {
+      const config = prior.configGrants as Record<string, unknown> | undefined;
+      const baseline = this.selectedProfile?.profile[field] ?? (Array.isArray(config?.[field]) ? config[field] as string[] :
+        prior.profile ? Array.isArray(prior[field]) ? prior[field] as string[] : [] : []);
+      const visible = new Set(values[field]);
+      const extras = new Set([...this.directoryExtras[field]].filter(path => visible.has(path)));
+      const defaults = new Set(baseline);
+      for (const path of values[field]) if (!defaults.has(path)) extras.add(path);
+      result[field] = [...extras];
+    }
+    return result;
   }
   private empty(spec: FieldSpec): string {
     return spec.editor.endsWith('-map') ? '{}' : collection(spec.editor) ? '[]' : spec.editor === 'number' ? '0' : spec.editor === 'boolean' ? 'false' : '';
@@ -254,6 +284,7 @@ export class AgentEditor {
       else settings[field] = value;
     }
     if (this.podmanEnabled && (!this.agentId || this.selectedProfile !== undefined || this.hostExecution !== ((JSON.parse(this.original.extensions).podman?.executionEnvironment) === 'host') || PODMAN_FIELDS.some(field => this.values[field] !== this.original[field]))) {
+      if (!this.directoryExtrasValid) throw new Error('Saved directory grant data is invalid; review Podman directory grants before saving');
       const grants = (field: typeof PODMAN_FIELDS[number]): string[] => {
         let value: unknown;
         const message = `${field} must be a JSON array of ${field.endsWith('Volumes') ? 'volume names' : 'paths'}`;
@@ -265,7 +296,8 @@ export class AgentEditor {
       if (this.agentId && this.values.extensions !== this.original.extensions && Object.hasOwn(extensions, 'podman')) throw new Error('Edit Podman fields or extensions.podman, not both');
       const prior = !this.agentId ? {} : (JSON.parse(this.original.extensions).podman ?? {}) as Record<string, unknown>;
       const selected = this.selectedProfile;
-      settings.extensions = { ...extensions, podman: this.hostExecution ? { executionEnvironment: 'host' } : { ...prior,
+      const { directoryExtras: _oldExtras, ...priorWithoutExtras } = prior;
+      settings.extensions = { ...extensions, podman: this.hostExecution ? { executionEnvironment: 'host' } : { ...priorWithoutExtras,
         executionEnvironment: 'container',
         ...(selected && { profile: { id: selected.profile.id, name: selected.profile.name, revision: selected.revision },
           runtime: { network: selected.profile.network, containerUid: selected.profile.containerUid, containerGid: selected.profile.containerGid, env: [...selected.profile.env], ...(selected.profile.options !== undefined && { options: selected.profile.options }) },
@@ -273,6 +305,7 @@ export class AgentEditor {
           configGrants: { readOnlyDirs: [...selected.profile.readOnlyDirs], readWriteDirs: [...selected.profile.readWriteDirs],
             readOnlyVolumes: [...selected.profile.readOnlyVolumes], readWriteVolumes: [...selected.profile.readWriteVolumes] } }),
         readOnlyDirs: grants('readOnlyDirs'), readWriteDirs: grants('readWriteDirs'),
+        ...(this.directoryExtrasEnabled && { directoryExtras: this.computeDirectoryExtras(prior, grants('readOnlyDirs'), grants('readWriteDirs')) }),
         ...(this.volumesEnabled && { readOnlyVolumes: grants('readOnlyVolumes'), readWriteVolumes: grants('readWriteVolumes') }) } };
     }
     const originalExtensions = JSON.parse(this.original.extensions) as Record<string, unknown>;

@@ -76,12 +76,13 @@ test('selecting profile B preserves per-agent directory grants and cwd alongside
     configGrants: { readOnlyDirs: ['/a-ro'], readWriteDirs: ['/a-rw'] },
     readOnlyDirs: ['/extra-ro'], readWriteDirs: ['/extra-rw', '/workspace'],
   } } } });
-  const editor = new AgentEditor(null, record, true, [], true, true);
+  const editor = new AgentEditor(null, record, true, [], true, true, false, undefined, false, true);
   editor.selectProfile({ id: 'b', name: 'Profile B', image: 'pi:b', network: 'none', containerUid: 1000, containerGid: 1000,
     env: [], cwd: '', readOnlyDirs: ['/b-ro'], readWriteDirs: ['/b-rw'], readOnlyVolumes: [], readWriteVolumes: [] }, 3);
   expect((editor.params().settings as any).extensions.podman).toMatchObject({
     configGrants: { readOnlyDirs: ['/b-ro'], readWriteDirs: ['/b-rw'] },
     readOnlyDirs: ['/b-ro', '/extra-ro'], readWriteDirs: ['/b-rw', '/extra-rw', '/workspace'],
+    directoryExtras: { readOnlyDirs: ['/extra-ro'], readWriteDirs: ['/extra-rw', '/workspace'] },
   });
   expect((editor.params().settings as any).extensions.podman.readOnlyVolumes).toEqual([]);
   editor.values.readOnlyDirs = '["/b-ro"]'; // Explicitly remove the retained RO extra before selecting C.
@@ -111,13 +112,40 @@ test('reopened profile-B editor preserves persisted overlapping directoryExtras 
     image: 'pi:b', profile: { id: 'b', name: 'Profile B' }, configGrants: { readOnlyDirs: ['/overlap'], readWriteDirs: [] },
     readOnlyDirs: ['/overlap'], readWriteDirs: [], directoryExtras: { readOnlyDirs: ['/overlap'], readWriteDirs: [] },
   } } } });
-  const editor = new AgentEditor(null, record, true, [], true, true);
+  const editor = new AgentEditor(null, record, true, [], true, true, false, undefined, false, true);
   editor.selectProfile({ id: 'c', name: 'Profile C', image: 'pi:c', network: 'none', containerUid: 1000, containerGid: 1000,
     env: [], cwd: '', readOnlyDirs: ['/c-default'], readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] }, 9);
   expect((editor.params().settings as any).extensions.podman).toMatchObject({
     readOnlyDirs: ['/c-default', '/overlap'],
     directoryExtras: { readOnlyDirs: ['/overlap'], readWriteDirs: [] },
   });
+  const legacyServer = new AgentEditor(null, record, true, [], true, true);
+  legacyServer.selectProfile({ id: 'c', name: 'Profile C', image: 'pi:c', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '', readOnlyDirs: ['/c-default'], readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] }, 9);
+  expect((legacyServer.params().settings as any).extensions.podman).not.toHaveProperty('directoryExtras');
+});
+
+test('legacy profile first switch removes old snapshot defaults but preserves newly staged directory additions', () => {
+  const record = agent('worker', null, { settings: { harness: 'pi', cwd: '/workspace', extensions: { podman: {
+    image: 'pi:a', profile: { id: 'a', name: 'Legacy A' }, readOnlyDirs: ['/old-default'], readWriteDirs: ['/old-rw'],
+  } } } });
+  const editor = new AgentEditor(null, record, true, [], true, true);
+  editor.values.readOnlyDirs = '["/old-default","/new-ro"]';
+  editor.values.readWriteDirs = '["/old-rw","/new-rw"]';
+  editor.selectProfile({ id: 'b', name: 'B', image: 'pi:b', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '', readOnlyDirs: ['/b-default'], readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] }, 2);
+  expect((editor.params().settings as any).extensions.podman).toMatchObject({ readOnlyDirs: ['/b-default', '/new-ro'], readWriteDirs: ['/new-rw'] });
+});
+
+test('malformed persisted directory data does not crash construction or get overwritten by a Podman edit', () => {
+  const record = agent('worker', null, { settings: { harness: 'pi', cwd: '/workspace', extensions: { podman: { readOnlyDirs: 'not-json', readWriteDirs: [] } } } });
+  const editor = new AgentEditor(null, record, true, [], true, true);
+  editor.values.name = 'renamed';
+  expect(editor.params()).toMatchObject({ name: 'renamed' });
+  editor.values.readOnlyVolumes = '["state"]';
+  expect(() => editor.params()).toThrow('Saved directory grant data is invalid');
+  expect(() => editor.selectProfile({ id: 'b', name: 'B', image: 'pi:b', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '', readOnlyDirs: [], readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] }, 2)).toThrow('Saved directory grant data is invalid');
 });
 
 test('profile selection rejects invalid live directory draft without mutating editor state', () => {
@@ -178,14 +206,14 @@ test('Podman scopes use discovered client-only endpoint once and surface partial
   let partial = false;
   const mock = await mockServer((socket, request) => {
     requests.push(request);
-    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root')], operations: [], capabilities: { plugins: { podman: { endpoints: { modify: 'podman.modify' } } } } });
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root')], operations: [], capabilities: { plugins: { podman: { endpoints: { modify: 'podman.modify' }, directoryExtras: true } } } });
     else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 1, latestSeq: 0, expired: false });
     else if (request.method === 'podman.modify') respond(socket, request.id, { operations: [operation('completed')], errors: partial ? [{ agentId: 'child', message: 'stale revision' }] : [] });
   });
   const session = new Session(mock.path);
   const running = session.run();
   try {
-    await waitFor(() => session.status === 'connected'); expect(session.podmanEnabled).toBe(true);
+    await waitFor(() => session.status === 'connected'); expect(session.podmanEnabled).toBe(true); expect(session.podmanDirectoryExtrasEnabled).toBe(true);
     const params = { agentId: 'root', expectedRevision: 4, settings: { extensions: { podman: { image: 'pi:v2', readOnlyDirs: ['/project'] } } } };
     for (const scope of ['node', 'inherited', 'all'] as const) await session.modifyPodman(params, scope);
     expect(requests.filter(r => r.method === 'podman.modify').map(r => r.params.imageScope)).toEqual(['node', 'inherited', 'all']);
