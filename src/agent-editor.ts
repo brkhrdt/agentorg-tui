@@ -140,11 +140,33 @@ export class AgentEditor {
     for (const field of PODMAN_FIELDS) this.values[field] = field.endsWith('Dirs') || field.endsWith('Volumes') ? '[]' : '';
   }
   selectProfile(profile: ContainerProfile, revision: number): void {
+    const cloned = structuredClone(profile);
+    const parseDirs = (text: string, field: typeof PODMAN_FIELDS[number]): string[] => {
+      let value: unknown;
+      try { value = JSON.parse(text); } catch { throw new Error(`${field} must be a JSON array of paths`); }
+      if (!Array.isArray(value) || value.some(path => typeof path !== 'string' || !path.trim())) throw new Error(`${field} must be a JSON array of paths`);
+      return value;
+    };
+    const dirs = ['readOnlyDirs', 'readWriteDirs'] as const;
+    const current = Object.fromEntries(dirs.map(field => [field, parseDirs(this.values[field], field)])) as Record<typeof dirs[number], string[]>;
+    for (const field of dirs) {
+      if (!Array.isArray(cloned[field]) || cloned[field].some(path => typeof path !== 'string' || !path.trim())) throw new Error(`${field} must be a JSON array of paths`);
+    }
+    const prior = this.agentId ? (JSON.parse(this.original.extensions).podman ?? {}) as Record<string, unknown> : {};
+    const baseline = this.selectedProfile?.profile ?? prior.configGrants ?? {};
+    const next = Object.fromEntries(dirs.map(field => {
+      const oldDefaults = this.selectedProfile ? this.selectedProfile.profile[field] : (baseline as any)[field] ?? [];
+      const oldSet = new Set(oldDefaults as string[]);
+      const extras = current[field].filter(path => !oldSet.has(path));
+      return [field, [...new Set([...cloned[field], ...extras])]];
+    })) as Record<typeof dirs[number], string[]>;
+
     this.hostExecution = false;
-    this.selectedProfile = { profile: structuredClone(profile), revision };
+    this.selectedProfile = { profile: cloned, revision };
     this.values.container = profile.name;
     if (profile.cwd) this.values.cwd = profile.cwd;
-    for (const key of PODMAN_FIELDS) this.values[key] = JSON.stringify(profile[key]);
+    for (const field of dirs) this.values[field] = JSON.stringify(next[field]);
+    for (const field of ['readOnlyVolumes', 'readWriteVolumes'] as const) this.values[field] = JSON.stringify(cloned[field]);
   }
   private empty(spec: FieldSpec): string {
     return spec.editor.endsWith('-map') ? '{}' : collection(spec.editor) ? '[]' : spec.editor === 'number' ? '0' : spec.editor === 'boolean' ? 'false' : '';

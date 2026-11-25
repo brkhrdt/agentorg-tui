@@ -83,6 +83,28 @@ test('selecting profile B preserves per-agent directory grants and cwd alongside
     configGrants: { readOnlyDirs: ['/b-ro'], readWriteDirs: ['/b-rw'] },
     readOnlyDirs: ['/b-ro', '/extra-ro'], readWriteDirs: ['/b-rw', '/extra-rw', '/workspace'],
   });
+  expect((editor.params().settings as any).extensions.podman.readOnlyVolumes).toEqual([]);
+  editor.values.readOnlyDirs = '["/b-ro"]'; // Explicitly remove the retained RO extra before selecting C.
+  editor.selectProfile({ id: 'c', name: 'Profile C', image: 'pi:c', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '', readOnlyDirs: ['/c-ro'], readWriteDirs: ['/c-rw'], readOnlyVolumes: [], readWriteVolumes: [] }, 4);
+  expect((editor.params().settings as any).extensions.podman).toMatchObject({
+    configGrants: { readOnlyDirs: ['/c-ro'], readWriteDirs: ['/c-rw'] },
+    readOnlyDirs: ['/c-ro'], readWriteDirs: ['/c-rw', '/extra-rw', '/workspace'],
+  });
+  expect(editor.values.cwd).toBe('/workspace');
+});
+
+test('profile selection rejects invalid live directory draft without mutating editor state', () => {
+  const editor = new AgentEditor(null, agent('worker', null, { settings: { harness: 'pi', cwd: '/workspace', extensions: { podman: {
+    image: 'pi:a', readOnlyDirs: ['/extra'], readWriteDirs: ['/rw'], readOnlyVolumes: ['keep-ro'], readWriteVolumes: ['keep-rw'],
+  } } } }), true, [], true, true);
+  editor.values.readWriteDirs = 'not-json';
+  const before = { ...editor.values };
+  const profile: ContainerProfile = { id: 'b', name: 'Profile B', image: 'pi:b', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '/new-cwd', readOnlyDirs: ['/b-ro'], readWriteDirs: ['/b-rw'], readOnlyVolumes: [], readWriteVolumes: [] };
+  expect(() => editor.selectProfile(profile, 3)).toThrow('readWriteDirs must be a JSON array of paths');
+  expect(editor.values).toEqual(before);
+  expect(editor.values.container).toBe('Custom / legacy');
 });
 
 test('raw extension image edits still request propagation scopes and conflict with container selection', () => {
