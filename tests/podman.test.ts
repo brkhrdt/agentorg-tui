@@ -70,6 +70,21 @@ test('selecting a container configuration snapshots its runtime and grants witho
   expect((editor.params().settings as any).extensions.podman.runtime.containerUid).toBe(2000);
 });
 
+test('selecting profile B preserves per-agent directory grants and cwd alongside B defaults', () => {
+  const record = agent('worker', null, { revision: 2, settings: { harness: 'pi', cwd: '/workspace', extensions: { podman: {
+    image: 'pi:a', profile: { id: 'a', name: 'Profile A' },
+    configGrants: { readOnlyDirs: ['/a-ro'], readWriteDirs: ['/a-rw'] },
+    readOnlyDirs: ['/extra-ro'], readWriteDirs: ['/extra-rw', '/workspace'],
+  } } } });
+  const editor = new AgentEditor(null, record, true, [], true, true);
+  editor.selectProfile({ id: 'b', name: 'Profile B', image: 'pi:b', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '', readOnlyDirs: ['/b-ro'], readWriteDirs: ['/b-rw'], readOnlyVolumes: [], readWriteVolumes: [] }, 3);
+  expect((editor.params().settings as any).extensions.podman).toMatchObject({
+    configGrants: { readOnlyDirs: ['/b-ro'], readWriteDirs: ['/b-rw'] },
+    readOnlyDirs: ['/b-ro', '/extra-ro'], readWriteDirs: ['/b-rw', '/extra-rw', '/workspace'],
+  });
+});
+
 test('raw extension image edits still request propagation scopes and conflict with container selection', () => {
   const record = agent('worker', null, { settings: { harness: 'pi', extensions: { podman: { image: 'pi:v1' } } } });
   const editor = new AgentEditor(null, record, true, [], false, true);
