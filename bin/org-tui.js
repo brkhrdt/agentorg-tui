@@ -1,3 +1,2 @@
 #!/usr/bin/env node
-import "tsx/esm";
-await import("../src/main.ts");
+await import("../dist/main.js");

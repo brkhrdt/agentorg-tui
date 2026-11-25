@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "bin": { "org-tui": "./bin/org-tui.js" },
-  "files": ["bin/", "src/", "README.md"],
+  "files": ["bin/", "dist/main.js", "README.md"],
   "description": "Terminal client for the Agent Organization Server",
   "engines": {
     "node": ">=22.14.0"
@@ -12,12 +12,13 @@
     "start": "tsx src/main.ts",
     "bench:probe": "tsx scripts/bench-probe.ts",
     "build": "node scripts/build.mjs",
+    "build:npm": "node scripts/build-npm.mjs",
+    "prepack": "npm run build:npm",
     "test:binary": "npm run build && node scripts/test-binary-relocation.mjs && ORG_TUI_BINARY=./dist/org-tui vitest run tests/ui.test.ts tests/rendering.test.ts tests/layout-ui.test.ts tests/prompt-ui.test.ts tests/compose-drafts-ui.test.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "tsx": "^4.23.15",
     "blessed": "^0.1.81",
     "marked": "^15.0.12",
     "marked-terminal": "^7.3.0",
@@ -32,7 +33,6 @@
     "@xterm/headless": "^6.0.0",
     "esbuild": "^0.28.2",
     "postject": "^1.0.0-alpha.6",
-    "tsx": "^4.23.15",
     "typescript": "^5.9.0",
     "vitest": "^5.1.0"
   }
