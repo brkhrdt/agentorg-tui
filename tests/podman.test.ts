@@ -94,6 +94,18 @@ test('selecting profile B preserves per-agent directory grants and cwd alongside
   expect(editor.values.cwd).toBe('/workspace');
 });
 
+test('profile defaults do not erase an overlapping retained per-agent grant on the next switch', () => {
+  const editor = new AgentEditor(null, agent('worker', null, { settings: { harness: 'pi', extensions: { podman: {
+    image: 'pi:a', profile: { id: 'a' }, configGrants: { readOnlyDirs: ['/a-default'], readWriteDirs: [] },
+    readOnlyDirs: ['/a-default', '/overlap'], readWriteDirs: [],
+  } } } }), true, [], true, true);
+  const profile = (id: string, readOnlyDirs: string[]): ContainerProfile => ({ id, name: id, image: `pi:${id}`, network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '', readOnlyDirs, readWriteDirs: [], readOnlyVolumes: [], readWriteVolumes: [] });
+  editor.selectProfile(profile('b', ['/overlap']), 2);
+  editor.selectProfile(profile('c', ['/c-default']), 3);
+  expect((editor.params().settings as any).extensions.podman.readOnlyDirs).toEqual(['/c-default', '/overlap']);
+});
+
 test('profile selection rejects invalid live directory draft without mutating editor state', () => {
   const editor = new AgentEditor(null, agent('worker', null, { settings: { harness: 'pi', cwd: '/workspace', extensions: { podman: {
     image: 'pi:a', readOnlyDirs: ['/extra'], readWriteDirs: ['/rw'], readOnlyVolumes: ['keep-ro'], readWriteVolumes: ['keep-rw'],

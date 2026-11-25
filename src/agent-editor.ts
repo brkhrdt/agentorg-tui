@@ -22,6 +22,7 @@ export class AgentEditor {
       .filter(field => !this.hostExecution || !(PODMAN_FIELDS as readonly string[]).includes(field));
   }
   private selectedProfile?: { profile: ContainerProfile; revision: number };
+  private directoryExtras?: { readOnlyDirs: Set<string>; readWriteDirs: Set<string> };
   private selectedAgentProfile?: AgentProfile;
   private agentBase?: { provider?: string; model?: string; options: Record<string, unknown> };
   private agentLabel = '';
@@ -68,6 +69,12 @@ export class AgentEditor {
     this.values.readWriteDirs = JSON.stringify(podman?.readWriteDirs ?? []);
     this.values.readOnlyVolumes = JSON.stringify(podman?.readOnlyVolumes ?? []);
     this.values.readWriteVolumes = JSON.stringify(podman?.readWriteVolumes ?? []);
+    const configGrants = (podman as Record<string, unknown> | undefined)?.configGrants as Record<string, unknown> | undefined;
+    const initialExtras = (field: 'readOnlyDirs' | 'readWriteDirs'): Set<string> => {
+      const defaults = new Set(Array.isArray(configGrants?.[field]) ? configGrants[field] as string[] : []);
+      return new Set((podman?.[field] ?? []).filter(path => !defaults.has(path)));
+    };
+    this.directoryExtras = { readOnlyDirs: initialExtras('readOnlyDirs'), readWriteDirs: initialExtras('readWriteDirs') };
     for (const [field, spec] of this.pluginSpecs) {
       const extensions = agent?.settings.extensions;
       const namespace = extensions && Object.hasOwn(extensions, spec.namespace) ? extensions[spec.namespace] : undefined;
@@ -154,15 +161,19 @@ export class AgentEditor {
     }
     const prior = this.agentId ? (JSON.parse(this.original.extensions).podman ?? {}) as Record<string, unknown> : {};
     const baseline = this.selectedProfile?.profile ?? prior.configGrants ?? {};
-    const next = Object.fromEntries(dirs.map(field => {
+    const extras = { ...this.directoryExtras! };
+    for (const field of dirs) {
       const oldDefaults = this.selectedProfile ? this.selectedProfile.profile[field] : (baseline as any)[field] ?? [];
+      const visible = new Set(current[field]);
+      extras[field] = new Set([...extras[field]].filter(path => visible.has(path)));
       const oldSet = new Set(oldDefaults as string[]);
-      const extras = current[field].filter(path => !oldSet.has(path));
-      return [field, [...new Set([...cloned[field], ...extras])]];
-    })) as Record<typeof dirs[number], string[]>;
+      for (const path of current[field]) if (!oldSet.has(path)) extras[field].add(path);
+    }
+    const next = Object.fromEntries(dirs.map(field => [field, [...new Set([...cloned[field], ...extras[field]])]])) as Record<typeof dirs[number], string[]>;
 
     this.hostExecution = false;
     this.selectedProfile = { profile: cloned, revision };
+    this.directoryExtras = extras;
     this.values.container = profile.name;
     if (profile.cwd) this.values.cwd = profile.cwd;
     for (const field of dirs) this.values[field] = JSON.stringify(next[field]);
