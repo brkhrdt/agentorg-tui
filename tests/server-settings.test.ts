@@ -64,6 +64,29 @@ test('server draft separates resets, list deletion and revision-fenced patches f
   expect(group.values.maxDepth).toBe(8);
 });
 
+test('volume destination forms keep sparse profile overrides and reset keys with revision-fenced patches', () => {
+  const group: ServerSettingsGroup = { namespace: 'podman', title: 'Podman containers', version: 7, revision: 4,
+    fields: [
+      { key: 'defaultVolumeDestinations', label: 'Default volume destinations — Fallback', editor: 'object-map', effect: 'future-launch' },
+      { key: 'containers', label: 'Container configurations', editor: 'list', effect: 'future-launch', itemFields: [
+        { key: 'id', label: 'Stable ID', editor: 'text' },
+        { key: 'volumeDestinations', label: 'Volume destinations — Override / Fallback / Locked', editor: 'object-map' },
+      ] },
+    ],
+    defaults: { defaultVolumeDestinations: { pi: '/home/pi/.pi' }, containers: [{ id: 'review', volumeDestinations: { pi: '/home/podman/.pi' } }] },
+    values: { defaultVolumeDestinations: { pi: '/home/pi/.pi' }, containers: [{ id: 'review', volumeDestinations: { pi: '/home/podman/.pi' } }] },
+    effective: { defaultVolumeDestinations: { pi: '/home/pi/.pi' }, containers: [{ id: 'review', volumeDestinations: { pi: '/home/podman/.pi' } }] }, overridden: [], restartRequired: [] };
+  const editor = new ServerSettingsEditor(group);
+  const defaultMap = new StructuredEditor({ editor: 'object-map' }, editor.values.defaultVolumeDestinations!);
+  defaultMap.remove('pi'); editor.stage(group.fields[0]!, defaultMap.serialize());
+  const profileMap = new StructuredEditor({ editor: 'object-map' }, JSON.stringify(JSON.parse(editor.values.containers!)[0]!.volumeDestinations));
+  profileMap.remove('pi'); editor.stage(group.fields[1]!, JSON.stringify([{ id: 'review', volumeDestinations: JSON.parse(profileMap.serialize()) }]));
+  expect(editor.params()).toEqual({ namespace: 'podman', expectedRevision: 4, patch: {
+    defaultVolumeDestinations: {}, containers: [{ id: 'review', volumeDestinations: {} }],
+  }, reset: [] });
+  expect(group.values.defaultVolumeDestinations).toEqual({ pi: '/home/pi/.pi' });
+});
+
 test('registration revision rebase accepts only the isolated one-field side effect, never peer edits', () => {
   const base = demo(); base.namespace = 'podman'; base.values.volumeRegistrations = {}; base.defaults.volumeRegistrations = {}; base.effective.volumeRegistrations = {};
   base.fields.push({ key: 'volumeRegistrations', label: 'Registrations', editor: 'object-map', effect: 'future-launch', deprecated: true });

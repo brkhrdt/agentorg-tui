@@ -122,6 +122,7 @@ export interface ContainerProfile {
   id: string; name: string; image: string; options?: string; network: 'pasta' | 'slirp4netns' | 'none'; containerUid: number; containerGid: number; env: string[];
   cwd: string;
   readOnlyDirs: string[]; readWriteDirs: string[]; readOnlyVolumes: string[]; readWriteVolumes: string[];
+  volumeDestinations?: Record<string, string>;
 }
 export interface ServerSettingsDescriptor { namespace: string; title: string; plugin?: string; description?: string; version: number; fields: ServerSettingsField[] }
 export interface ServerSettingsGroup extends ServerSettingsDescriptor {
