@@ -71,6 +71,10 @@ test('global catalog unions agents, applies future-safe subtree rules, and treat
   const catalog = agentInfoCatalog([one, two]);
   expect(catalog.map(node => node.path)).toContain('/settings/extensions/comet/newField');
   expect(catalog.map(node => node.path)).toContain('/settings/extensions/other/value');
+  const scalarCatalog = agentInfoCatalog([agent('scalar', null, { future: 'text' })]);
+  const objectCatalog = agentInfoCatalog([agent('object', null, { future: { child: 'text' } })]);
+  expect(scalarCatalog.find(node => node.path === '/future')?.kind).toBe('field');
+  expect(objectCatalog.find(node => node.path === '/future')?.kind).toBe('group');
   const skills = agentInfoFields(one).find(field => field.path.endsWith('/skills'))!;
   expect(skills.path).toBe('/settings/extensions/comet/skills');
   expect(agentInfoFields(one).some(field => field.path.includes('/skills/0'))).toBe(false);
@@ -83,8 +87,18 @@ test('global catalog unions agents, applies future-safe subtree rules, and treat
   expect(agentInfoRuleState('/metadata/**', ['/metadata/**'])).toBe(true);
   expect(agentInfoRuleState('/metadata/**/secret', ['/metadata/**'])).toBe(false);
   expect(agentInfoRuleState('/settings/extensions/comet/legacy', ['/settings/extensions/comet/legacy', '/settings/extensions/comet/legacy'])).toBe(true);
+  // Old indexed array rules stay literal exact paths; migration never widens them to the whole list.
+  expect(renderAgentInfo(one, false, ['/settings/extensions/comet/skills/0'])).not.toContain('• alpha');
   expect(renderAgentInfo(one, false, rules)).toContain('• alpha');
   expect(renderAgentInfo(two, false, rules)).toContain('later');
+});
+
+test('dynamic headings are sanitized to one line', () => {
+  const record = agent('root', null, { settings: { extensions: { 'unsafe\nnamespace': { value: 'shown' } } }, 'plugin\nheading': { value: 'also shown' } });
+  const text = renderAgentInfo(record, false, agentInfoFields(record).map(field => field.path));
+  expect(text).toContain('EXTENSION · unsafe namespace');
+  expect(text).toContain('PLUGIN · plugin heading');
+  expect(text.split('\n').some(line => line === 'namespace' || line === 'heading')).toBe(false);
 });
 
 test('agent info does not truncate long or deeply nested values', () => {

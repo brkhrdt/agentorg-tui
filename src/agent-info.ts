@@ -102,7 +102,7 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
   const lines: string[] = [];
   if (visibleFields) {
     const state = String(agent.state ?? 'unknown').toUpperCase();
-    lines.push(`@${clean(agent.name)}  ● ${clean(state)}`, '─'.repeat(48));
+    lines.push(`@${clean(agent.name).replace(/[\r\n]/g, ' ')}  ● ${clean(state).replace(/[\r\n]/g, ' ')}`, '─'.repeat(48));
     const defaults = visibleFields === undefined ? defaultAgentInfoFields(agent).map(rule => rule.path) : [];
     const visible = (path: string): boolean => agentInfoRuleState(path, visibleFields, defaults);
     const labels = new Map<string, string>(sections.flatMap(([, fields]) => fields.map(([key, label]) => [key, label])));
@@ -119,12 +119,12 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
       }
     };
     const sectionFor = (parts: string[]): string => {
-      if (parts[0] === 'settings' && parts[1] === 'extensions' && parts[2]) return `EXTENSION · ${parts[2]}`;
+      if (parts[0] === 'settings' && parts[1] === 'extensions' && parts[2]) return `EXTENSION · ${clean(parts[2]).replace(/[\r\n]/g, ' ')}`;
       if (parts[0] === 'settings' && parts[1] === 'cwd') return 'WORKSPACE';
       if (parts[0] === 'settings' && ['model', 'harness', 'provider'].includes(parts[1] ?? '')) return 'OVERVIEW';
       if (parts[0] === 'settings') return 'HARNESS SETTINGS';
       if (['name', 'id', 'parentId', 'state'].includes(parts[0]!)) return 'OVERVIEW';
-      return sections.find(([, fields]) => fields.some(([field]) => field === parts[0]))?.[0] ?? `PLUGIN · ${parts[0]}`;
+      return sections.find(([, fields]) => fields.some(([field]) => field === parts[0]))?.[0] ?? `PLUGIN · ${clean(parts[0]!).replace(/[\r\n]/g, ' ')}`;
     }
     const grouped = new Map<string, string[]>();
     const add = (heading: string, row: string): void => { grouped.set(heading, [...(grouped.get(heading) ?? []), row]); };

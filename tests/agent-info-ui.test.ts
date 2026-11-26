@@ -82,9 +82,10 @@ test('invented extension fields appear in summary and grouped picker, and visibi
     client.keys('a'); await client.visible('EXTENSION · invented_extension'); await client.visible('fixture-secret');
     client.keys('a'); client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('EXTENSION · invented_extension');
-    client.keys(' '); await client.visible('[x] Name'); client.keys('s'); await client.visible('Agent info · root');
+    client.keys('\u001b[B'); client.keys(' '); await client.visible('[x] Parent');
+    client.keys('s'); await client.visible('Agent info · root');
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    await client.visible('[x] Name');
+    await client.visible('[x] Parent');
     client.keys('\x1b'); await client.visible('Agent info · root');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
