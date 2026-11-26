@@ -100,7 +100,7 @@ export class UI {
   });
   private details = blessed.box({
     parent: this.screen, top: 1, bottom: 2, hidden: true, scrollable: true,
-    alwaysScroll: true, keys: true, mouse: true, tags: false,
+    alwaysScroll: true, keys: true, mouse: true, tags: true,
     scrollbar: { ch: '│', style: { bg: 'gray' } },
   });
   private chat = blessed.box({
@@ -222,6 +222,7 @@ export class UI {
   private infoRaw = false;
   private infoShowAll = false;
   private infoDraft: string[] = [];
+  private infoPickerIndices: number[] = [];
   private lastInfo = '';
   private pendingAction?: { method: LifecycleMethod; agentId: string; label: string };
   private skillPicker?: { editor: AgentEditor; states: SkillStates; choices: SkillChoice[]; returnIndex: number; filter: string };
@@ -776,7 +777,7 @@ export class UI {
     if (this.view === 'agent-info') return [
       action('j', this.infoRaw ? 'Readable agent info' : 'Full agent JSON', () => { this.infoRaw = !this.infoRaw; this.draw(); this.details.setScroll(0); this.screen.render(); }),
       action('a', this.infoShowAll ? 'Hide temporarily shown fields' : 'Show all fields temporarily', () => { this.infoShowAll = !this.infoShowAll; this.draw(); }),
-      action('f', 'Choose visible fields', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? (target ? defaultAgentInfoFields(target) : []))]; this.menuIndex = 0; this.setView('agent-info-fields'); this.draw(); }),
+      action('f', 'Choose visible fields', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? (target ? defaultAgentInfoFields(target) : []))]; this.menuIndex = 1; this.setView('agent-info-fields'); this.draw(); }),
       ...(['pageup', 'pagedown', 'home', 'end', 'C-home', 'C-end'] as const).map(key => action(key,
         key.endsWith('home') ? 'Top' : key.endsWith('end') ? 'Bottom' : key === 'pageup' ? 'Previous page' : 'Next page', () => this.scrollAgentInfo(key))),
       action('escape', `Back to ${this.infoReturn.view === 'tree' ? 'tree' : 'agent actions'}`, () => {
@@ -785,7 +786,7 @@ export class UI {
       }),
     ];
     if (this.view === 'agent-info-fields') return [
-      action('space', 'Toggle selected field', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); const field = target ? agentInfoFields(target)[this.menuIndex]?.path : undefined; if (field) this.infoDraft = this.infoDraft.includes(field) ? this.infoDraft.filter(item => item !== field) : [...this.infoDraft, field]; this.draw(); }),
+      action('space', 'Toggle selected field', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); const field = target ? agentInfoFields(target)[this.infoPickerIndices.indexOf(this.menuIndex)]?.path : undefined; if (field) this.infoDraft = this.infoDraft.includes(field) ? this.infoDraft.filter(item => item !== field) : [...this.infoDraft, field]; this.draw(); }),
       action('s', 'Save visibility choices', () => { this.settings.agentInfoVisibleFields = [...this.infoDraft]; this.saveSettings(); this.setView('agent-info'); this.draw(); }),
       action('escape', 'Cancel field picker', () => { this.setView('agent-info'); this.draw(); }),
     ];
@@ -2618,11 +2619,24 @@ export class UI {
     } else if (this.view === 'agent-info-fields') {
       const fields = agent ? agentInfoFields(agent) : [];
       this.updating = true;
-      this.menu.setItems(fields.map(field => `${this.infoDraft.includes(field.path) ? '☑' : '☐'} ${field.label.split('.').map(part => part.replace(/([a-z])([A-Z])/g, '$1 $2')).join(' · ')}`));
+      const fieldRows: string[] = [];
+      this.infoPickerIndices = [];
+      let previousGroup = '';
+      for (const field of fields) {
+        const bits = field.label.split('.');
+        const extensionAt = bits.indexOf('extensions');
+        const group = extensionAt >= 0 && bits[extensionAt + 1] ? `EXTENSION · ${bits[extensionAt + 1]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : 'OVERVIEW') : 'AGENT';
+        if (group !== previousGroup) { fieldRows.push(`── ${group} ──`); previousGroup = group; }
+        this.infoPickerIndices.push(fieldRows.length);
+        const friendly = bits.slice(extensionAt >= 0 ? extensionAt + 2 : 1).join(' · ') || bits.at(-1)!;
+        fieldRows.push(`${this.infoDraft.includes(field.path) ? '☑' : '☐'} ${friendly.replace(/([a-z])([A-Z])/g, '$1 $2')}`);
+      }
+      this.menu.setItems(fieldRows);
+      if (!this.infoPickerIndices.includes(this.menuIndex)) this.menuIndex = this.infoPickerIndices[0] ?? 0;
       this.menu.select(this.menuIndex); this.updating = false;
       this.footer.setContent(' ↑↓ select  Space toggle  s Save visibility  Esc Cancel');
     } else if (this.view === 'agent-info') {
-      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? defaultAgentInfoFields(agent), this.infoShowAll) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
+      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? defaultAgentInfoFields(agent), this.infoShowAll, { heading: this.settings.color('eventHeading'), status: ['error','failed','stopped'].includes(String(agent.state).toLowerCase()) ? this.settings.color('toolFailure') : this.settings.color('toolSuccess') }) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
       if (content !== this.lastInfo) {
         const scroll = this.details.getScroll();
         this.details.setContent(content); this.lastInfo = content;

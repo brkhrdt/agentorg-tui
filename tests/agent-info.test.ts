@@ -39,17 +39,27 @@ test('readable agent info handles minimal records, multiline values and terminal
 });
 
 test('invented plugin namespace is dynamically discoverable, filterable, and retained in raw JSON', () => {
-  const record = agent('root', null, { comet_plugin: { nested: { 'odd/key~': 'visible-value', hidden: 'private-value' } } });
+  const record = agent('root', null, { settings: { harness: 'fixture', extensions: { comet_plugin: { nested: { 'odd/key~': 'visible-value', hidden: 'private-value' } } } } });
   const fields = agentInfoFields(record);
-  const path = agentInfoPath(['comet_plugin', 'nested', 'odd/key~']);
+  const path = agentInfoPath(['settings', 'extensions', 'comet_plugin', 'nested', 'odd/key~']);
   expect(fields.map(field => field.path)).toContain(path);
   const summary = renderAgentInfo(record, false, [path]);
   expect(summary).toContain('@root');
-  expect(summary).toContain('PLUGIN · comet_plugin');
+  expect(summary).toContain('EXTENSION · comet_plugin');
   expect(summary).toContain('visible-value');
   expect(summary).not.toContain('private-value');
   expect(renderAgentInfo(record, false, [path], true)).toContain('private-value');
+  expect(renderAgentInfo(record, false, [path], true)).toContain('0 fields hidden');
   expect(JSON.parse(renderAgentInfo(record, true))).toEqual(record);
+});
+
+test('default overview and workspace group core settings and omit a null parent', () => {
+  const record = agent('root', null, { settings: { model: 'm-test', harness: 'h-test', provider: 'p-test', cwd: '/tmp/work' } });
+  const paths = agentInfoFields(record).filter(field => ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'].includes(field.path)).map(field => field.path);
+  const text = renderAgentInfo(record, false, paths);
+  expect(text).toContain('OVERVIEW'); expect(text).toContain('Model:'); expect(text).toContain('Harness:'); expect(text).toContain('Provider:');
+  expect(text).toContain('WORKSPACE'); expect(text).toContain('Working directory:');
+  expect(text).not.toContain('Parent ID:');
 });
 
 test('agent info does not truncate long or deeply nested values', () => {
