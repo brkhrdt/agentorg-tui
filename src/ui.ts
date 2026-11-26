@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { composeSpan, composeWindow, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, type ComposeSpan } from './compose-completion.js';
+import { acceptedDirectoryPath, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -1772,7 +1772,8 @@ export class UI {
       const tailStart = accepted.start + accepted.insertion.length;
       const tailValue = value.slice(tailStart);
       const continuedPath = composeSpan(value, { kind: 'path', start: accepted.start, query: accepted.insertion });
-      if (accepted.directory && tailValue.startsWith('/') && !(continuedPath?.kind === 'path' && continuedPath.start > accepted.start)) return { kind: 'path', start: accepted.start, query: value.slice(accepted.start) };
+      const acceptedDirectory = acceptedDirectoryPath(value, accepted.start);
+      if (accepted.directory && tailValue.startsWith('/') && acceptedDirectory && !(continuedPath?.kind === 'path' && continuedPath.start > accepted.start)) return { kind: 'path', start: accepted.start, query: acceptedDirectory };
       if (accepted.manual && continuedPath?.kind === 'path' && tailValue && !/^\s/u.test(tailValue)) return continuedPath;
       if (accepted.manual && continuedPath?.kind === 'path' && tailValue && /^\s/u.test(tailValue)) {
         const snapshot = this.composeCandidateSnapshot;
@@ -1922,7 +1923,6 @@ export class UI {
   }
   private refreshComposeCompletion(): void {
     if (this.view !== 'chat' && this.view !== 'prompt') return;
-    if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
     const value = this.composer.getValue();
     const recipient = this.currentMentionRecipient();
     const next = this.effectiveComposeSpan(value);
@@ -1930,8 +1930,9 @@ export class UI {
     if (next?.kind === 'path' && snapshot && snapshot.recipient === recipient && snapshot.cwd === this.session.store.agents.get(recipient ?? '')?.settings.cwd && snapshot.sourceId === this.composePathSource.id && snapshot.span.start === next.start) {
       const slash = snapshot.span.query.lastIndexOf('/');
       const prefix = snapshot.span.query === './~' ? './~/' : slash >= 0 ? snapshot.span.query.slice(0, slash + 1) : '';
-      const exactCandidate = snapshot.candidates.find(item => decodePathQuery(next.query) === decodePathQuery(prefix + item.name));
+      const exactCandidate = snapshot.candidates.find(item => matchesPathCandidate(next.query, prefix, item.name));
       if (exactCandidate) {
+        if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
         this.composeAcceptedFile = { recipient: recipient!, start: next.start, insertion: next.query, directory: exactCandidate.kind === 'directory', manual: true, snapshotSaturated: snapshot.saturated };
         this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;
         this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined;
@@ -1942,6 +1943,7 @@ export class UI {
       this.mentionOpen = false; this.mentionResults = []; this.mentionPanel.hide();
     }
     if (next?.kind !== 'path' || !recipient) {
+      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       const manualAnchorCurrent = !!recipient && this.composeAcceptedFile?.manual && this.composeAcceptedFile.recipient === recipient &&
         value.slice(this.composeAcceptedFile.start, this.composeAcceptedFile.start + this.composeAcceptedFile.insertion.length) === this.composeAcceptedFile.insertion;
       if (!manualAnchorCurrent) this.composeCandidateSnapshot = undefined;
@@ -1953,6 +1955,7 @@ export class UI {
       return;
     }
     if (!this.session.pathCompletion) {
+      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       this.composeRequest++; this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined;
       return;
     }
@@ -1960,18 +1963,21 @@ export class UI {
     if (this.composeDismissed && this.composeDismissed !== key) this.composeDismissed = undefined;
     this.composeSpan = next; this.composeRecipient = recipient;
     if (this.composeDismissed === key) {
+      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;
       this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined; this.mentionPanel.hide(); return;
     }
     const agent = this.session.store.agents.get(recipient);
     const cwd = agent?.settings.cwd;
     if (typeof cwd !== 'string' || !cwd.length) {
+      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       this.composeSpan = next; this.composeCandidates = []; this.composeStatus = 'Recipient cwd unavailable';
       this.composeRequest++; this.draw(); return;
     }
     const sourceId = this.composePathSource.id;
     const lookupKey = JSON.stringify([recipient, cwd, sourceId, value, next.query]);
     if (lookupKey === this.composeLookupKey) return;
+    if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
     this.composeLookupKey = lookupKey;
     const request = ++this.composeRequest, draft = value;
     this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeSelection = 0; this.composeStatus = undefined;

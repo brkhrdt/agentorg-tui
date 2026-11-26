@@ -4,13 +4,21 @@ export interface ComposeSpan { kind: 'path' | 'mention'; start: number; query: s
 export interface ComposeCandidate { name: string; path: string; kind: 'directory' | 'file'; token?: string }
 
 export function hasUnescapedWhitespace(value: string): boolean {
-  let escaped = false;
-  for (const char of value) {
-    if (escaped) { escaped = false; continue; }
-    if (char === '\\') { escaped = true; continue; }
-    if (/\s/u.test(char)) return true;
+  for (let index = 0; index < value.length; index++) {
+    if (value[index] === '\\' && (value[index + 1] === '\\' || /[ \t]/u.test(value[index + 1] ?? ''))) { index++; continue; }
+    if (/\s/u.test(value[index])) return true;
   }
   return false;
+}
+
+function pathTriggers(value: string): RegExpMatchArray[] {
+  return [...value.matchAll(/(?:^|\s)(\.\/)/gu)].filter(match => {
+    if (!match.index) return true;
+    const boundary = match.index + match[0].length - match[1].length - 1;
+    let slashes = 0;
+    for (let i = boundary - 1; i >= 0 && value[i] === '\\'; i--) slashes++;
+    return slashes % 2 === 0;
+  });
 }
 
 export function decodePathQuery(query: string): string {
@@ -21,13 +29,22 @@ export function escapePathInsertion(value: string): string {
   return value.replace(/([\\ \t])/gu, '\\$1');
 }
 
+export function matchesPathCandidate(query: string, typedPrefix: string, rawName: string): boolean {
+  return decodePathQuery(query) === decodePathQuery(typedPrefix) + rawName;
+}
+
+export function acceptedDirectoryPath(value: string, start: number): string | undefined {
+  const query = value.slice(start);
+  return query.startsWith('./') && !hasUnescapedWhitespace(query.slice(2)) ? query : undefined;
+}
+
 export function scheduleComposeLoading(isCurrent: () => boolean, show: () => void, delay = 200): ReturnType<typeof setTimeout> {
   return setTimeout(() => { if (isCurrent()) show(); }, delay);
 }
 
 /** Completion is deliberately end-of-draft only, matching Blessed's composer behavior. */
 export function composeSpan(value: string, active?: ComposeSpan): ComposeSpan | undefined {
-  const match = [...value.matchAll(/(?:^|\s)(\.\/)/gu)].at(-1);
+  const match = pathTriggers(value).at(-1);
   if (match && match.index !== undefined) {
     const start = match.index + match[0].length - match[1].length;
     if (active?.kind === 'path' && start > active.start) {

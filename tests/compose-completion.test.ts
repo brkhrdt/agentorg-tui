@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, replaceComposeSpan, scheduleComposeLoading } from '../src/compose-completion.js';
+import { acceptedDirectoryPath, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, scheduleComposeLoading } from '../src/compose-completion.js';
 
 describe('compose completion spans', () => {
   afterEach(() => vi.useRealTimers());
@@ -59,6 +59,16 @@ describe('compose completion spans', () => {
     active = false; // Draft crossed an unescaped space before this stale request timer fires.
     vi.advanceTimersByTime(250);
     expect(visible).toBe(false);
+  });
+  test('escaped whitespace does not create a later ./ boundary inside a path', () => {
+    const active = composeSpan('./dir\\')!;
+    expect(composeSpan('./dir\\ ./foo', active)).toEqual({ kind: 'path', start: 0, query: './dir\\ ./foo' });
+    expect(acceptedDirectoryPath('./src/ prose', 0)).toBeUndefined();
+    expect(acceptedDirectoryPath('./src/child', 0)).toBe('./src/child');
+  });
+  test('candidate matching decodes only the typed prefix, not raw candidate names', () => {
+    expect(matchesPathCandidate('./folder\\ name', './folder\\ ', 'name')).toBe(true);
+    expect(matchesPathCandidate('./folder\\\\name', './', 'folder\\name')).toBe(true);
   });
   test('an unescaped space ends an active path token while an escaped space stays in it', () => {
     const active = composeSpan('./folder')!;
