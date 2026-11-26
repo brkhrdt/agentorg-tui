@@ -3,7 +3,7 @@ import { fuzzyNameScore } from './mention-completion.js';
 export interface ComposeSpan { kind: 'path' | 'mention'; start: number; query: string }
 export interface ComposeCandidate { name: string; path: string; kind: 'directory' | 'file'; token?: string }
 
-function hasUnescapedWhitespace(value: string): boolean {
+export function hasUnescapedWhitespace(value: string): boolean {
   let escaped = false;
   for (const char of value) {
     if (escaped) { escaped = false; continue; }
@@ -14,11 +14,15 @@ function hasUnescapedWhitespace(value: string): boolean {
 }
 
 export function decodePathQuery(query: string): string {
-  return query.replace(/\\([ \t])/gu, '$1');
+  return query.replace(/\\([\\ \t])/gu, '$1');
 }
 
 export function escapePathInsertion(value: string): string {
-  return value.replace(/([ \t])/gu, '\\$1');
+  return value.replace(/([\\ \t])/gu, '\\$1');
+}
+
+export function scheduleComposeLoading(isCurrent: () => boolean, show: () => void, delay = 200): ReturnType<typeof setTimeout> {
+  return setTimeout(() => { if (isCurrent()) show(); }, delay);
 }
 
 /** Completion is deliberately end-of-draft only, matching Blessed's composer behavior. */

@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'vitest';
-import { composeSpan, matchComposeCandidates, replaceComposeSpan } from '../src/compose-completion.js';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, replaceComposeSpan, scheduleComposeLoading } from '../src/compose-completion.js';
 
 describe('compose completion spans', () => {
+  afterEach(() => vi.useRealTimers());
   test('only ./ activates paths at a boundary; path segments support parent and root traversal', () => {
     expect(composeSpan('look ./src')).toEqual({ kind: 'path', start: 5, query: './src' });
     expect(composeSpan('../a')).toBeUndefined();
@@ -36,11 +37,28 @@ describe('compose completion spans', () => {
     expect(composeSpan('inspect ./space\\ dir/file', span)).toEqual({ kind: 'path', start: 8, query: './space\\ dir/file' });
     expect(composeSpan('inspect .', span)).toBeUndefined();
   });
-  test('path lookup decodes escaped spaces and Tab insertion escapes candidate spaces', async () => {
-    const { escapePathInsertion, pathLookupInput } = await import('../src/compose-completion.js');
-    expect(pathLookupInput('./my\\ folder')).toBe('./my folder');
+  test('escaped paths round-trip spaces and backslashes and Tab inserts the exact escaped draft', () => {
+    const candidate = 'my \\folder.txt';
+    const encoded = escapePathInsertion(candidate);
+    expect(decodePathQuery(encoded)).toBe(candidate);
     const span = composeSpan('./my\\ fo')!;
-    expect(replaceComposeSpan('./my\\ fo', span, `./${escapePathInsertion('my folder.txt')} `)).toBe('./my\\ folder.txt ');
+    expect(replaceComposeSpan('./my\\ fo', span, `./${encoded} `)).toBe(`./${encoded} `);
+    expect(hasUnescapedWhitespace('./my\\ folder')).toBe(false);
+    expect(hasUnescapedWhitespace('./my folder')).toBe(true);
+  });
+  test('loading indicator is suppressed for fast empty results and stale request timers', () => {
+    vi.useFakeTimers();
+    let active = true, visible = false;
+    const timer = scheduleComposeLoading(() => active, () => { visible = true; });
+    vi.advanceTimersByTime(100);
+    clearTimeout(timer); // Fast empty response settles before the deferred indicator.
+    vi.advanceTimersByTime(500);
+    expect(visible).toBe(false);
+
+    scheduleComposeLoading(() => active, () => { visible = true; });
+    active = false; // Draft crossed an unescaped space before this stale request timer fires.
+    vi.advanceTimersByTime(250);
+    expect(visible).toBe(false);
   });
   test('an unescaped space ends an active path token while an escaped space stays in it', () => {
     const active = composeSpan('./folder')!;

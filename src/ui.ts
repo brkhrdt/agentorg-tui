@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { composeSpan, composeWindow, escapePathInsertion, pathLookupInput, replaceComposeSpan, type ComposeSpan } from './compose-completion.js';
+import { composeSpan, composeWindow, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -1922,6 +1922,7 @@ export class UI {
   }
   private refreshComposeCompletion(): void {
     if (this.view !== 'chat' && this.view !== 'prompt') return;
+    if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
     const value = this.composer.getValue();
     const recipient = this.currentMentionRecipient();
     const next = this.effectiveComposeSpan(value);
@@ -1929,7 +1930,7 @@ export class UI {
     if (next?.kind === 'path' && snapshot && snapshot.recipient === recipient && snapshot.cwd === this.session.store.agents.get(recipient ?? '')?.settings.cwd && snapshot.sourceId === this.composePathSource.id && snapshot.span.start === next.start) {
       const slash = snapshot.span.query.lastIndexOf('/');
       const prefix = snapshot.span.query === './~' ? './~/' : slash >= 0 ? snapshot.span.query.slice(0, slash + 1) : '';
-      const exactCandidate = snapshot.candidates.find(item => next.query === prefix + item.name);
+      const exactCandidate = snapshot.candidates.find(item => decodePathQuery(next.query) === decodePathQuery(prefix + item.name));
       if (exactCandidate) {
         this.composeAcceptedFile = { recipient: recipient!, start: next.start, insertion: next.query, directory: exactCandidate.kind === 'directory', manual: true, snapshotSaturated: snapshot.saturated };
         this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;
@@ -1990,10 +1991,10 @@ export class UI {
     if (!current()) return;
     this.composeInFlight = true;
     if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer);
-    this.composeLoadingTimer = setTimeout(() => {
+    this.composeLoadingTimer = scheduleComposeLoading(current, () => {
       this.composeLoadingTimer = undefined;
-      if (current()) { this.composeStatus = 'Loading paths…'; this.draw(); }
-    }, 200);
+      this.composeStatus = 'Loading paths…'; this.draw();
+    });
     void this.composePathSource.complete({ recipientId: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }, pathLookupInput(lookup.span.query)).then(completion => {
       if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       if (!current()) return;
@@ -2001,7 +2002,7 @@ export class UI {
       // preserve that server order rather than reranking a truncated subset.
       const entries = completion.entries;
       this.composeCandidates = entries; if (entries.length) this.composeCandidateSnapshot = { span: lookup.span, candidates: entries, recipient: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId, saturated: entries.length >= 5 }; this.composeResultDraft = lookup.draft; this.composeResultContext = { recipient: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }; this.composeStatus = this.composeCandidates.length ? undefined : 'No matching paths';
-      const proseBoundary = !entries.length && !completion.isDirectory && /\s/u.test(lookup.span.query);
+      const proseBoundary = !entries.length && !completion.isDirectory && hasUnescapedWhitespace(lookup.span.query);
       if (proseBoundary) {
         // Once prose has made a path lookup empty, hide the no-match row but
         // keep the active span so a space-containing path can continue editing.
@@ -2031,7 +2032,7 @@ export class UI {
     if (!span || !item || !this.session.pathCompletion || this.currentMentionRecipient() !== this.composeRecipient) return;
     const value = this.composer.getValue(), recipient = this.composeRecipient, context = this.composeResultContext;
     if (!recipient || !context || value !== this.composeResultDraft || context.recipient !== recipient || context.sourceId !== this.composePathSource.id || this.session.store.agents.get(recipient)?.settings.cwd !== context.cwd) {
-      this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = 'Loading paths…';
+      this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined;
       this.refreshComposeCompletion(); return;
     }
     const basename = item.name;
