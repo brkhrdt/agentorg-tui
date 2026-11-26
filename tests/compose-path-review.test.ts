@@ -63,7 +63,7 @@ for (const view of ['chat', 'prompt'] as const) {
       await tui.visible('Root');
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Prompt · Root'); }
-      tui.keys('./folder @be\t'); await tui.visible('› @be-file');
+      tui.keys('./folder\\ @be\t'); await tui.visible('› @be-file');
       expect(inputs).toContain('./folder @be');
       expect(tui.screen()).not.toContain('› @Beta');
       expect(tui.screen()).toContain('./folder @be');
@@ -167,7 +167,7 @@ for (const view of ['chat', 'prompt'] as const) {
       await tui.visible('Root');
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Prompt · Root'); }
-      tui.keys('./folder @be'); await tui.visible('@be-file');
+      tui.keys('./folder\\ @be'); await tui.visible('@be-file');
       await new Promise(resolve => setTimeout(resolve, 100));
       expect(inputs).toContain('./folder @be');
       expect(tui.screen()).not.toContain('› @Beta');

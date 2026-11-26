@@ -110,7 +110,7 @@ for (const view of ['chat', 'prompt'] as const) {
       tui.keys('./f'); await tui.visible('fooc');
       tui.keys('oo'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(inputs).toEqual(['./f']);
-      tui.keys(' b'); await waitFor(() => !!pendingSpace);
+      tui.keys('\\ b'); await waitFor(() => !!pendingSpace);
       tui.keys(' ./'); await waitFor(() => tui.screen().includes('./foo b ./'));
       respond(pendingSpace!.socket, pendingSpace!.id, { path: './foo b', isDirectory: false, entries: [{ name: 'foo bar.txt', path: '/recipient/foo bar.txt', kind: 'file' }] });
       await tui.visible('ROOT.txt');
@@ -140,9 +140,9 @@ for (const view of ['chat', 'prompt'] as const) {
         if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
         else { tui.keys('\r'); await tui.visible('Prompt · Root'); }
         tui.keys('./su'); await tui.visible('sub dir/');
-        tui.keys('b dir'); await new Promise(resolve => setTimeout(resolve, 120));
+        tui.keys('b\\ dir'); await new Promise(resolve => setTimeout(resolve, 120));
         expect(inputs).toEqual(['./su']);
-        tui.keys(' child'); await waitFor(() => inputs.includes('./sub dir child'));
+        tui.keys('\\ child'); await waitFor(() => inputs.includes('./sub dir child'));
         expect(tui.screen()).toContain('./sub dir child');
       } finally { await tui.close(); await mock.close(); }
     });
@@ -249,7 +249,7 @@ for (const view of ['chat', 'prompt'] as const) {
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
       tui.keys('./my\\ f'); await new Promise(resolve => setTimeout(resolve, 150));
-      expect(tui.screen()).not.toContain('No matching paths');
+      expect(tui.screen()).toContain('No matching paths');
       tui.keys('older'); await tui.visible('child.txt'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(inputs).toContain('./my folder');
     } finally { await tui.close(); await mock.close(); }

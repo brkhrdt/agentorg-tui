@@ -42,6 +42,10 @@ export function suppressInvalidPathForProse(query: string): boolean {
   return hasUnescapedWhitespace(query);
 }
 
+export function composeLookupDraftIsCurrent(request: number, activeRequest: number, draft: string, currentDraft: string): boolean {
+  return request === activeRequest && draft === currentDraft;
+}
+
 export function scheduleComposeLoading(isCurrent: () => boolean, show: () => void, delay = 200): ReturnType<typeof setTimeout> {
   return setTimeout(() => { if (isCurrent()) show(); }, delay);
 }

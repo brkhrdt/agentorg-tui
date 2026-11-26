@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { acceptedDirectoryPath, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse } from '../src/compose-completion.js';
+import { acceptedDirectoryPath, composeLookupDraftIsCurrent, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse } from '../src/compose-completion.js';
 
 describe('compose completion spans', () => {
   afterEach(() => vi.useRealTimers());
@@ -59,6 +59,10 @@ describe('compose completion spans', () => {
     active = false; // Draft crossed an unescaped space before this stale request timer fires.
     vi.advanceTimersByTime(250);
     expect(visible).toBe(false);
+    expect(composeLookupDraftIsCurrent(1, 2, './ok', './ok ')).toBe(false); // Late success/error after an unescaped space is stale.
+    expect(composeLookupDraftIsCurrent(2, 2, './ok', './ok')).toBe(true);
+    const span = composeSpan('./ok')!;
+    expect(replaceComposeSpan('./ok', span, './ok.txt ')).toBe('./ok.txt '); // Current result remains Tab-acceptable.
   });
   test('escaped whitespace does not create a later ./ boundary inside a path', () => {
     const active = composeSpan('./dir\\')!;

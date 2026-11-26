@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { acceptedDirectoryPath, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
+import { acceptedDirectoryPath, composeLookupDraftIsCurrent, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -1991,7 +1991,7 @@ export class UI {
   private drainComposeLookup(): void {
     if (this.composeInFlight || !this.composeQueued) return;
     const lookup = this.composeQueued; this.composeQueued = undefined;
-    const current = () => !this.closing && lookup.request === this.composeRequest && this.composer.getValue() === lookup.draft &&
+    const current = () => !this.closing && composeLookupDraftIsCurrent(lookup.request, this.composeRequest, lookup.draft, this.composer.getValue()) &&
       this.currentMentionRecipient() === lookup.recipient && this.session.pathCompletion && this.composePathSource.id === lookup.sourceId &&
       this.session.store.agents.get(lookup.recipient)?.settings.cwd === lookup.cwd && this.session.status.startsWith('connected');
     if (!current()) return;
