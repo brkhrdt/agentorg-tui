@@ -111,7 +111,7 @@ for (const view of ['chat', 'prompt'] as const) {
       tui.keys('oo'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(inputs).toEqual(['./f']);
       tui.keys('\\ b'); await waitFor(() => !!pendingSpace);
-      tui.keys(' ./'); await waitFor(() => tui.screen().includes('./foo b ./'));
+      tui.keys(' ./'); await waitFor(() => tui.screen().includes('./foo\\ b ./'));
       respond(pendingSpace!.socket, pendingSpace!.id, { path: './foo b', isDirectory: false, entries: [{ name: 'foo bar.txt', path: '/recipient/foo bar.txt', kind: 'file' }] });
       await tui.visible('ROOT.txt');
       expect(inputs).toEqual(['./f', './foo b', './']);
@@ -143,7 +143,7 @@ for (const view of ['chat', 'prompt'] as const) {
         tui.keys('b\\ dir'); await new Promise(resolve => setTimeout(resolve, 120));
         expect(inputs).toEqual(['./su']);
         tui.keys('\\ child'); await waitFor(() => inputs.includes('./sub dir child'));
-        expect(tui.screen()).toContain('./sub dir child');
+        expect(tui.screen()).toContain('./sub\\ dir\\ child');
       } finally { await tui.close(); await mock.close(); }
     });
   }
@@ -194,9 +194,9 @@ for (const view of ['chat', 'prompt'] as const) {
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
       tui.keys('./fi'); await tui.visible('file name.txt'); await new Promise(resolve => setTimeout(resolve, 100));
-      tui.keys('le name.txt'); await new Promise(resolve => setTimeout(resolve, 120));
+      tui.keys('le\\ name.txt'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(paths).toEqual(['./fi']);
-      expect(tui.screen()).toContain('./file name.txt');
+      expect(tui.screen()).toContain('./file\\ name.txt');
       expect(tui.screen()).not.toContain('No matching paths');
       const count = paths.length;
       tui.keys(' note'); await new Promise(resolve => setTimeout(resolve, 100));

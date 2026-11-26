@@ -66,7 +66,7 @@ for (const view of ['chat', 'prompt'] as const) {
       tui.keys('./folder\\ @be\t'); await tui.visible('› @be-file');
       expect(inputs).toContain('./folder @be');
       expect(tui.screen()).not.toContain('› @Beta');
-      expect(tui.screen()).toContain('./folder @be');
+      expect(tui.screen()).toContain('./folder\\ @be');
     } finally { await tui.close(); await mock.close(); }
   });
 

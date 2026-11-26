@@ -46,23 +46,32 @@ describe('compose completion spans', () => {
     expect(hasUnescapedWhitespace('./my\\ folder')).toBe(false);
     expect(hasUnescapedWhitespace('./my folder')).toBe(true);
   });
-  test('loading indicator is suppressed for fast empty results and stale request timers', () => {
+  test('fast ./ok miss, later space invalidation, and late result/Tab state stay coherent', async () => {
     vi.useFakeTimers();
-    let active = true, visible = false;
-    const timer = scheduleComposeLoading(() => active, () => { visible = true; });
-    vi.advanceTimersByTime(100);
-    clearTimeout(timer); // Fast empty response settles before the deferred indicator.
+    let request = 1, draft = './ok', status: string | undefined, candidates: string[] = [];
+    const fastTimer = scheduleComposeLoading(() => composeLookupDraftIsCurrent(1, request, './ok', draft), () => { status = 'Loading paths'; });
+    vi.advanceTimersByTime(50);
+    status = 'No matching paths'; // The deferred ./ok lookup resolves empty quickly.
+    clearTimeout(fastTimer);
     vi.advanceTimersByTime(500);
-    expect(visible).toBe(false);
+    expect(status).toBe('No matching paths');
 
-    scheduleComposeLoading(() => active, () => { visible = true; });
-    active = false; // Draft crossed an unescaped space before this stale request timer fires.
-    vi.advanceTimersByTime(250);
-    expect(visible).toBe(false);
-    expect(composeLookupDraftIsCurrent(1, 2, './ok', './ok ')).toBe(false); // Late success/error after an unescaped space is stale.
-    expect(composeLookupDraftIsCurrent(2, 2, './ok', './ok')).toBe(true);
-    const span = composeSpan('./ok')!;
-    expect(replaceComposeSpan('./ok', span, './ok.txt ')).toBe('./ok.txt '); // Current result remains Tab-acceptable.
+    let resolveLate!: (value: string[]) => void;
+    const late = new Promise<string[]>(resolve => { resolveLate = resolve; });
+    const lateDraft = './okay'; request = 2; draft = lateDraft; status = undefined;
+    void late.then(result => {
+      if (composeLookupDraftIsCurrent(2, request, lateDraft, draft)) { candidates = result; status = result.length ? undefined : 'No matching paths'; }
+    });
+    const staleTimer = scheduleComposeLoading(() => composeLookupDraftIsCurrent(2, request, lateDraft, draft), () => { status = 'Loading paths'; });
+    draft = './okay prose'; request = 3; status = undefined; // Unescaped space invalidates lookup and timer.
+    clearTimeout(staleTimer);
+    resolveLate([{ name: 'okay.txt' }]); // A late success cannot reopen the picker.
+    await Promise.resolve();
+    expect(status).toBeUndefined(); expect(candidates).toEqual([]);
+    expect(composeLookupDraftIsCurrent(2, request, lateDraft, draft)).toBe(false); // Same guard rejects late errors.
+    expect(composeLookupDraftIsCurrent(3, request, draft, draft)).toBe(true);
+    const span = composeSpan('./ok.txt')!;
+    expect(replaceComposeSpan('./ok.txt', span, './ok.txt ')).toBe('./ok.txt '); // A current candidate is still Tab-acceptable.
   });
   test('escaped whitespace does not create a later ./ boundary inside a path', () => {
     const active = composeSpan('./dir\\')!;
