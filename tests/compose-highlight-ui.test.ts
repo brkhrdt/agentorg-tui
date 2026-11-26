@@ -15,15 +15,16 @@ test('path refinement paints the retained selected candidate throughout the debo
   let resolveLookup!: (result: { entries: Array<{ name: string; path: string; kind: 'file' }>; isDirectory: boolean }) => void;
   const pending = new Promise<{ entries: Array<{ name: string; path: string; kind: 'file' }>; isDirectory: boolean }>(resolve => { resolveLookup = resolve; });
   const ui = Object.create(UI.prototype) as any;
+  let draft = './foo';
   Object.assign(ui, {
     view: 'chat', closing: false, composeSpan: { kind: 'path', start: 0, query: './f' },
-    composeCandidates: [{ name: 'foobar.txt', path: '/root/foobar.txt', kind: 'file' }, { name: 'food.txt', path: '/root/food.txt', kind: 'file' }],
-    composeSelection: 1, composeCandidateSnapshot: undefined, composeResultDraft: './f', composeResultContext: { recipient: 'root', cwd: '/root', sourceId: 'source' },
+    composeCandidates: [{ name: 'foo.txt', path: '/root/foo.txt', kind: 'file' }, { name: 'foobar.txt', path: '/root/foobar.txt', kind: 'file' }, { name: 'food.txt', path: '/root/food.txt', kind: 'file' }],
+    composeSelection: 2, composeCandidateSnapshot: undefined, composeResultDraft: './f', composeResultContext: { recipient: 'root', cwd: '/root', sourceId: 'source' },
     composeStatus: undefined, composeDismissed: undefined, composeAcceptedFile: undefined, composeLookupKey: 'previous-key',
     composeRecipient: 'root', composeRequest: 1, composeTimer: undefined, composeQueued: undefined, composeInFlight: false,
     composeController: new ComposeCompletionController(), composePathSource: { id: 'source', complete: () => pending },
     session: { pathCompletion: true, status: 'connected', store: { agents: new Map([['root', { settings: { cwd: '/root' } }]]) } },
-    composer: { getValue: () => './foo' }, currentMentionRecipient: () => 'root', mentionOpen: false,
+    composer: { getValue: () => draft }, currentMentionRecipient: () => 'root', mentionOpen: false,
     mentionPanel: { hide() {} },
     drawFrames: frames,
     draw() {
@@ -48,8 +49,8 @@ test('path refinement paints the retained selected candidate throughout the debo
     ui.draw();
     const refinedFrame = frames.at(-1);
     expect(ui.composeStatus).toBeUndefined(); // Provisional rows do not flash Loading or replace current status.
-    expect(refinedFrame?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]']);
-    expect(refinedFrame?.selected).toBe(1);
+    expect(refinedFrame?.rows).toEqual(['  foo.txt  [file]', '  foobar.txt  [file]', '› food.txt  [file]']);
+    expect(refinedFrame?.selected).toBe(2);
     expect(refinedFrame?.selectedText).toBe('› food.txt  [file]');
     expect(refinedFrame?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
     ui.acceptComposePath(); // Visible provisional rows are not eligible for Tab.
@@ -57,17 +58,22 @@ test('path refinement paints the retained selected candidate throughout the debo
     await vi.advanceTimersByTimeAsync(75);
     expect(ui.composeInFlight).toBe(true);
     ui.draw(); // Lookup has begun but response is deliberately held.
-    expect(frames.at(-1)?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]']);
+    expect(frames.at(-1)?.rows).toEqual(['  foo.txt  [file]', '  foobar.txt  [file]', '› food.txt  [file]']);
     expect(frames.at(-1)?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
     resolveLookup({ entries: [
-      { name: 'food.txt', path: '/root/food.txt', kind: 'file' },
       { name: 'foobar.txt', path: '/root/foobar.txt', kind: 'file' },
+      { name: 'food.txt', path: '/root/food.txt', kind: 'file' },
+      { name: 'foo.txt', path: '/root/foo.txt', kind: 'file' },
     ], isDirectory: false });
     await vi.advanceTimersByTimeAsync(0);
-    expect(ui.composeSelection).toBe(0);
+    expect(ui.composeSelection).toBe(1);
     ui.draw();
-    expect(frames.at(-1)?.rows).toEqual(['› food.txt  [file]', '  foobar.txt  [file]']);
+    expect(frames.at(-1)?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]', '  foo.txt  [file]']);
     expect(frames.at(-1)?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
+    draft = './foo/';
+    ui.refreshComposeCompletion();
+    ui.draw();
+    expect(ui.composeCandidates).toEqual([]); // Slash changes the lookup directory; don't reuse provisional siblings.
   } finally {
     resolveLookup({ entries: [], isDirectory: false });
     screen.destroy(); input.destroy(); output.destroy(); vi.useRealTimers();

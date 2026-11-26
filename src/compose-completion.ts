@@ -29,6 +29,11 @@ export function escapePathInsertion(value: string): string {
   return value.replace(/([\\ \t])/gu, '\\$1');
 }
 
+export function sameLookupDirectory(left: string, right: string): boolean {
+  const directory = (query: string) => query.slice(0, query.lastIndexOf('/') + 1);
+  return directory(left) === directory(right);
+}
+
 export function matchesPathCandidate(query: string, typedPrefix: string, rawName: string): boolean {
   return decodePathQuery(query) === decodePathQuery(typedPrefix) + rawName;
 }

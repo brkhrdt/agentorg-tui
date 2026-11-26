@@ -4,7 +4,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { acceptedDirectoryPath, ComposeCompletionController, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
+import { acceptedDirectoryPath, ComposeCompletionController, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, sameLookupDirectory, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -2012,7 +2012,7 @@ export class UI {
     }
     const agent = this.session.store.agents.get(recipient);
     const cwd = agent?.settings.cwd;
-    const compatibleRefinement = !!priorSelected && priorSpan?.kind === 'path' && priorSpan.start === next.start && next.query.startsWith(priorSpan.query) &&
+    const compatibleRefinement = !!priorSelected && priorSpan?.kind === 'path' && priorSpan.start === next.start && next.query.startsWith(priorSpan.query) && sameLookupDirectory(priorSpan.query, next.query) &&
       priorContext?.recipient === recipient && priorContext.cwd === cwd && priorContext.sourceId === this.composePathSource.id;
     const key = this.composeKey(next);
     if (this.composeDismissed && this.composeDismissed !== key) this.composeDismissed = undefined;
