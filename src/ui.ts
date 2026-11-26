@@ -1348,8 +1348,23 @@ export class UI {
   }
   private isVolumeField(): boolean { return !this.structuredServer && ['readOnlyVolumes', 'readWriteVolumes'].includes(this.structuredField ?? ''); }
   private volumeEditAvailable(): boolean {
-    return (this.isVolumeField() || (this.structuredServer && !!this.serverField?.choicesEndpoint?.startsWith('podman.choices.volumes.')))
+    const globalVolumeField = this.structuredServer && !!this.serverField?.choicesEndpoint?.startsWith('podman.choices.volumes.defaults.');
+    return (this.isVolumeField() || globalVolumeField)
       && typeof this.structured?.entries()[this.menuIndex]?.value === 'string' && this.session.podmanVolumesEnabled;
+  }
+  private profileVolumeDestination(name: string): string | undefined {
+    if (!this.recordEditing || !this.structuredServer || !['readOnlyVolumes', 'readWriteVolumes'].includes(this.serverField?.key ?? '')) return;
+    const group = this.records?.parent.group;
+    const profile = this.serverEditor?.group.values as Record<string, unknown> | undefined;
+    const profileMap = profile?.volumeDestinations as Record<string, unknown> | undefined;
+    const operatorMap = group?.effective.volumes as Record<string, any> | undefined;
+    const registrations = group?.effective.volumeRegistrations as Record<string, any> | undefined;
+    if (operatorMap && Object.hasOwn(operatorMap, name) && typeof operatorMap[name]?.destination === 'string')
+      return `${name} → ${operatorMap[name].destination} · operator locked`;
+    if (profileMap && Object.hasOwn(profileMap, name) && typeof profileMap[name] === 'string')
+      return `${name} → ${profileMap[name]} · profile override`;
+    if (registrations && typeof registrations[name]?.destination === 'string') return `${name} → ${registrations[name].destination} · fallback`;
+    return `${name} → (no path configured) · fallback`;
   }
   private async beginVolumeEdit(): Promise<void> {
     const navigation = this.navigationGeneration, entry = this.structured?.entries()[this.menuIndex];
@@ -2477,7 +2492,11 @@ export class UI {
       this.menuIndex = Math.max(0, Math.min(this.menuIndex, entries.length - 1));
       this.updating = true;
       this.menu.bottom = this.view === 'structured-filter' ? 5 : 2;
-      this.menu.setItems(entries.length ? entries.map(entry => clip(this.structured!.isMap ? `${entry.key}=${this.structured!.spec.sensitive ? '••••' : previewValue(entry.value)}` : this.structured!.spec.genericList ? previewValue(entry.value) : String(entry.value), width - 1)) : ['No matching entries']);
+      this.menu.setItems(entries.length ? entries.map(entry => {
+        const scopedPath = !this.structured!.isMap ? this.profileVolumeDestination(String(entry.value)) : undefined;
+        const label = scopedPath ?? (this.structured!.isMap ? `${entry.key}=${this.structured!.spec.sensitive ? '••••' : previewValue(entry.value)}` : this.structured!.spec.genericList ? previewValue(entry.value) : String(entry.value));
+        return clip(label, width - 1);
+      }) : ['No matching entries']);
       this.menu.select(this.menuIndex); this.updating = false;
       this.footer.setContent(this.view === 'structured-filter' ? ' Filter: type freely · ↑↓ select · Enter edit · Ctrl+U clear · Esc actions' : ` ↑↓ select  a add  e edit  d delete  / filter  S stage${this.isVolumeField() ? '' : '  J raw'}  Esc discard`);
     } else if (this.view === 'entry-type') {

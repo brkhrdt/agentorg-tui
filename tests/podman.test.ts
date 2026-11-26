@@ -25,6 +25,32 @@ test('Podman agent editor selects containers instead of exposing a separate imag
   expect(new AgentEditor(null).fields).not.toContain('container');
 });
 
+test('ordinary Podman edits and same-image reselection never echo server-owned destination snapshots', () => {
+  const record = agent('worker', null, { revision: 8, settings: { harness: 'pi', cwd: '/project', extensions: { podman: {
+    image: 'pi:v1', profile: { id: 'coding', revision: 3 }, runtime: { network: 'none' },
+    configVolumeDestinations: { pi: '/home/coding/.pi' }, readOnlyDirs: [], readWriteDirs: ['/project'],
+    readOnlyVolumes: ['pi'], readWriteVolumes: [], configGrants: { readOnlyDirs: [], readWriteDirs: ['/project'], readOnlyVolumes: ['pi'], readWriteVolumes: [] },
+  } } } });
+  const ordinary = new AgentEditor(null, record, true, [], true, true);
+  ordinary.values.readOnlyDirs = '["/changed"]';
+  const ordinaryPodman = (ordinary.params().settings as any).extensions.podman;
+  expect(ordinaryPodman.readOnlyDirs).toEqual(['/changed']);
+  expect(ordinaryPodman).not.toHaveProperty('configVolumeDestinations');
+  const raw = new AgentEditor(null, record, true, [], true, true);
+  const rawExtensions = JSON.parse(raw.values.extensions);
+  rawExtensions.podman.image = 'pi:v2'; raw.values.extensions = JSON.stringify(rawExtensions);
+  expect(((raw.params().settings as any).extensions.podman)).not.toHaveProperty('configVolumeDestinations');
+
+  const reselection = new AgentEditor(null, record, true, [], true, true);
+  reselection.selectProfile({ id: 'coding', name: 'Coding', image: 'pi:v1', network: 'none', containerUid: 1000, containerGid: 1000,
+    env: [], cwd: '/project', readOnlyDirs: [], readWriteDirs: ['/project'], readOnlyVolumes: ['pi'], readWriteVolumes: [],
+    volumeDestinations: { pi: '/home/coding/.pi' } }, 4);
+  const selectedPodman = (reselection.params().settings as any).extensions.podman;
+  expect(selectedPodman.image).toBe('pi:v1');
+  expect(selectedPodman.profile.revision).toBe(4);
+  expect(selectedPodman).not.toHaveProperty('configVolumeDestinations');
+});
+
 test('unrelated editor mutations keep all persisted grant drafts untouched and omit grant replacements', () => {
   const record = agent('worker', null, { revision: 7, settings: { harness: 'fixture', cwd: '/before', options: { retries: 1 }, extensions: {
     podman: { image: 'fixture:v1', profile: { id: 'p' }, runtime: { network: 'none' },
@@ -199,6 +225,24 @@ test('new root drafts select Default, while child drafts inherit without fetchin
   expect(child.params()).toMatchObject({ parentId: 'root', settings: { cwd: '/parent/', extensions: { podman: { readOnlyDirs: [], readWriteDirs: [] } } } });
   const podman = (child.params().settings as any).extensions.podman;
   for (const key of ['image', 'runtime', 'profile', 'configGrants']) expect(podman).not.toHaveProperty(key);
+});
+
+test('profile volume grant lists show resolved scoped paths and cannot open the global editor', () => {
+  const ui = Object.create(UI.prototype) as any;
+  Object.assign(ui, {
+    structuredServer: true, recordEditing: true, serverField: { key: 'readOnlyVolumes', choicesEndpoint: 'podman.choices.volumes.ro' },
+    structured: { entries: () => [{ value: 'pi' }] }, menuIndex: 0, session: { podmanVolumesEnabled: true },
+    records: { parent: { group: { effective: { volumes: {}, volumeRegistrations: { pi: { destination: '/home/legacy/.pi' } } } } } },
+    serverEditor: { group: { values: { volumeDestinations: { pi: '/home/profile/.pi' } } } },
+  });
+  expect(ui.volumeEditAvailable()).toBe(false);
+  expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/profile/.pi · profile override');
+  ui.serverEditor.group.values.volumeDestinations = {};
+  expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/legacy/.pi · fallback');
+  ui.records.parent.group.effective.volumes = { pi: { destination: '/home/operator/.pi' } };
+  expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/operator/.pi · operator locked');
+  ui.serverField.choicesEndpoint = 'podman.choices.volumes.defaults.ro';
+  expect(ui.volumeEditAvailable()).toBe(true);
 });
 
 test('Podman scopes use discovered client-only endpoint once and surface partial failures', async () => {

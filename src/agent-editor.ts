@@ -294,7 +294,9 @@ export class AgentEditor {
       };
       const extensions = (settings.extensions ?? JSON.parse(this.values.extensions)) as Record<string, unknown>;
       if (this.agentId && this.values.extensions !== this.original.extensions && Object.hasOwn(extensions, 'podman')) throw new Error('Edit Podman fields or extensions.podman, not both');
-      const prior = !this.agentId ? {} : (JSON.parse(this.original.extensions).podman ?? {}) as Record<string, unknown>;
+      const prior = !this.agentId ? {} : { ...(JSON.parse(this.original.extensions).podman ?? {}) as Record<string, unknown> };
+      // This launch snapshot is server-owned; never echo it back in an edit.
+      delete prior.configVolumeDestinations;
       const selected = this.selectedProfile;
       const { directoryExtras: _oldExtras, ...priorWithoutExtras } = prior;
       settings.extensions = { ...extensions, podman: this.hostExecution ? { executionEnvironment: 'host' } : { ...priorWithoutExtras,
@@ -339,6 +341,17 @@ export class AgentEditor {
       if (this.selectedAgentProfile.harness === 'pi' && this.values.extensions !== this.original.extensions && Object.hasOwn(JSON.parse(this.values.extensions), 'pi')) throw new Error('Select an Agent profile or edit extensions.pi, not both');
       if (this.selectedAgentProfile.harness === 'pi') settings.extensions = { ...extensions,
         pi: { profile: { id: this.selectedAgentProfile.id, ...(this.selectedAgentProfile.revision !== undefined && { revision: this.selectedAgentProfile.revision }) }, snapshot: false } };
+    }
+    const outboundExtensions = settings.extensions;
+    if (outboundExtensions && typeof outboundExtensions === 'object' && !Array.isArray(outboundExtensions)) {
+      const extensions = { ...outboundExtensions as Record<string, unknown> };
+      const podman = extensions.podman;
+      if (podman && typeof podman === 'object' && !Array.isArray(podman)) {
+        const cleanPodman = { ...podman as Record<string, unknown> };
+        delete cleanPodman.configVolumeDestinations;
+        extensions.podman = cleanPodman;
+        settings.extensions = extensions;
+      }
     }
     if (!this.agentId || Object.keys(settings).length) params.settings = settings;
     if (this.agentId && Object.keys(params).length === 2) throw new Error('No changes to save');
