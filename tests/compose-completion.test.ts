@@ -50,6 +50,7 @@ describe('compose completion spans', () => {
     vi.useFakeTimers();
     const controller = new ComposeCompletionController();
     let draft = './ok', status: string | undefined, candidates: { name: string }[] = [];
+    controller.refresh(draft);
     const fastToken = controller.begin(1, draft);
     controller.scheduleLoading(fastToken, () => draft, () => true, () => { status = 'Loading paths'; });
     const fastResponse = Promise.resolve<{ name: string }[]>([]).then(result => { controller.settle(fastToken); return controller.runIfCurrent(fastToken, draft, () => {
@@ -59,20 +60,20 @@ describe('compose completion spans', () => {
     expect(status).toBe('No matching paths'); expect(candidates).toEqual([]);
     await vi.advanceTimersByTimeAsync(500); expect(status).toBe('No matching paths');
 
-    draft = './okay';
+    draft = './okay'; controller.refresh(draft);
     const lateToken = controller.begin(2, draft);
     let resolveLate!: (value: { name: string }[]) => void;
     const late = new Promise<{ name: string }[]>(resolve => { resolveLate = resolve; });
     void late.then(result => { controller.settle(lateToken); return controller.runIfCurrent(lateToken, draft, () => { candidates = result; status = undefined; }); });
     controller.scheduleLoading(lateToken, () => draft, () => true, () => { status = 'Loading paths'; });
-    draft = './okay prose'; controller.invalidate(); status = undefined;
+    draft = './okay prose'; controller.refresh(draft); status = undefined;
     resolveLate([{ name: 'okay.txt' }]); await Promise.resolve();
     expect(status).toBeUndefined(); expect(candidates).toEqual([]); // Late success cannot reopen picker.
     let errorStatus: string | undefined;
     await Promise.reject(new Error('late failure')).catch(error => { controller.settle(lateToken); return controller.runIfCurrent(lateToken, draft, () => { errorStatus = String(error); }); });
     expect(errorStatus).toBeUndefined();
 
-    draft = './ok.txt';
+    draft = './ok.txt'; controller.refresh(draft);
     const currentToken = controller.begin(3, draft);
     const span = composeSpan(draft)!;
     controller.runIfCurrent(currentToken, draft, () => { candidates = [{ name: 'ok.txt' }]; });

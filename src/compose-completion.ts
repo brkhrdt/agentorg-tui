@@ -47,7 +47,13 @@ export interface ComposeLookupToken { request: number; draft: string }
 export class ComposeCompletionController {
   private currentRequest = 0;
   private currentDraft = '';
+  private observedDraft?: string;
   private loadingTimer?: ReturnType<typeof setTimeout>;
+
+  refresh(draft: string): void {
+    if (draft === this.observedDraft) return;
+    this.observedDraft = draft; this.invalidate();
+  }
 
   begin(request: number, draft: string): ComposeLookupToken {
     this.cancelLoading();

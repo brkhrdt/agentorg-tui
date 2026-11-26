@@ -256,19 +256,21 @@ for (const view of ['chat', 'prompt'] as const) {
   });
 
   test(`${view} closes an exact path returned after manual typing outpaces the lookup`, async () => {
+    const inputs: string[] = [];
     const mock = await mockServer((socket, request) => {
       if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root', null, { name: 'Root', settings: { harness: 'pi', cwd: '/recipient' } })], operations: [], capabilities: { pathCompletion: true } });
       else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false, hasMore: false });
-      else if (request.method === 'organization.paths') respond(socket, request.id, { path: request.params.input, isDirectory: false, entries: [{ name: 'file name.txt', path: '/recipient/file name.txt', kind: 'file' }] });
+      else if (request.method === 'organization.paths') { inputs.push(request.params.input); respond(socket, request.id, { path: request.params.input, isDirectory: false, entries: [{ name: 'file name.txt', path: '/recipient/file name.txt', kind: 'file' }] }); }
     });
     const tui = terminalClient(mock.path, mock.directory, { cols: 80, rows: 24 });
     try {
       await tui.visible('Root');
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
-      tui.keys('./file name.txt'); await new Promise(resolve => setTimeout(resolve, 180));
+      tui.keys('./file\\ name.txt'); await new Promise(resolve => setTimeout(resolve, 180));
+      expect(inputs).toContain('./file name.txt');
       const screen = tui.screen();
-      expect(screen).toContain('./file name.txt');
+      expect(screen).toContain('./file\\ name.txt');
       expect(screen.match(/file name\.txt/g)).toHaveLength(1);
     } finally { await tui.close(); await mock.close(); }
   });

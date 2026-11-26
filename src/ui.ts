@@ -1924,6 +1924,7 @@ export class UI {
   private refreshComposeCompletion(): void {
     if (this.view !== 'chat' && this.view !== 'prompt') return;
     const value = this.composer.getValue();
+    this.composeController.refresh(value);
     const recipient = this.currentMentionRecipient();
     const next = this.effectiveComposeSpan(value);
     const snapshot = this.composeCandidateSnapshot;
@@ -1992,9 +1993,9 @@ export class UI {
     if (this.composeInFlight || !this.composeQueued) return;
     const lookup = this.composeQueued; this.composeQueued = undefined;
     const lookupToken = this.composeController.begin(lookup.request, lookup.draft);
-    const current = () => !this.closing && lookup.request === this.composeRequest && this.composeController.isCurrent(lookupToken, this.composer.getValue()) &&
+    const current = () => this.composeController.runIfCurrent(lookupToken, this.composer.getValue(), () => !this.closing && lookup.request === this.composeRequest &&
       this.currentMentionRecipient() === lookup.recipient && this.session.pathCompletion && this.composePathSource.id === lookup.sourceId &&
-      this.session.store.agents.get(lookup.recipient)?.settings.cwd === lookup.cwd && this.session.status.startsWith('connected');
+      this.session.store.agents.get(lookup.recipient)?.settings.cwd === lookup.cwd && this.session.status.startsWith('connected')) === true;
     if (!current()) return;
     this.composeInFlight = true;
     this.composeController.scheduleLoading(lookupToken, () => this.composer.getValue(), current, () => {
@@ -2036,7 +2037,9 @@ export class UI {
     const span = this.composeSpan, item = this.composeCandidates[this.composeSelection];
     if (!span || !item || !this.session.pathCompletion || this.currentMentionRecipient() !== this.composeRecipient) return;
     const value = this.composer.getValue(), recipient = this.composeRecipient, context = this.composeResultContext;
-    if (!recipient || !context || value !== this.composeResultDraft || !this.composeController.isCurrent({ request: this.composeRequest, draft: this.composeResultDraft }, value) || context.recipient !== recipient || context.sourceId !== this.composePathSource.id || this.session.store.agents.get(recipient)?.settings.cwd !== context.cwd) {
+    let currentResult = false;
+    if (this.composeResultDraft !== undefined) this.composeController.runIfCurrent({ request: this.composeRequest, draft: this.composeResultDraft }, value, () => { currentResult = true; });
+    if (!recipient || !context || value !== this.composeResultDraft || !currentResult || context.recipient !== recipient || context.sourceId !== this.composePathSource.id || this.session.store.agents.get(recipient)?.settings.cwd !== context.cwd) {
       this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined;
       this.refreshComposeCompletion(); return;
     }
