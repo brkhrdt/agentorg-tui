@@ -118,7 +118,7 @@ export class Settings {
   /** Subtype defaults explicitly set to inherit their parent level. */
   inheritedLevels = new Set<string>();
   tableFields: TableField[] = [...DEFAULT_TABLE_FIELDS];
-  agentInfoVisibleFields?: string[];
+  agentInfoVisibleFields?: { path: string; scope: 'exact' | 'subtree'; visible: boolean }[];
   compactToolCalls = false;
   colors: Record<ColorSetting, string> = { ...DEFAULT_COLORS };
   color(key: ColorSetting): string { return resolveColor(this.colors, key); }
@@ -141,8 +141,8 @@ export class Settings {
       if (data.history !== undefined) settings.history = historySettings(data.history);
       settings.tableFields = normalizeTableFields(data.tableFields);
       if (data.agentInfoVisibleFields !== undefined) {
-        if (!Array.isArray(data.agentInfoVisibleFields) || !data.agentInfoVisibleFields.every((field: unknown) => typeof field === 'string' && field.length <= 2048)) throw new Error('Invalid agentInfoVisibleFields setting');
-        settings.agentInfoVisibleFields = [...new Set(data.agentInfoVisibleFields as string[])];
+        if (!Array.isArray(data.agentInfoVisibleFields) || !data.agentInfoVisibleFields.every((field: unknown) => typeof field === 'string' ? field.length <= 2048 : !!field && typeof field === 'object' && typeof (field as any).path === 'string' && (field as any).path.length <= 2048 && ['exact', 'subtree'].includes((field as any).scope) && typeof (field as any).visible === 'boolean')) throw new Error('Invalid agentInfoVisibleFields setting');
+        settings.agentInfoVisibleFields = data.agentInfoVisibleFields.map((field: unknown) => typeof field === 'string' ? { path: field, scope: 'exact' as const, visible: true } : field);
       }
       if (data.compactToolCalls !== undefined && typeof data.compactToolCalls !== 'boolean') throw new Error('Invalid compactToolCalls setting');
       settings.compactToolCalls = data.compactToolCalls ?? false;

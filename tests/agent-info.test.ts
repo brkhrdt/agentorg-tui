@@ -23,6 +23,7 @@ test('readable agent info handles minimal records, multiline values and terminal
     name: '\x1b[31mred\x1b[0m\x1b]0;remote-title\x07',
     metadata: { 'key\nwith\nlines': 'first\n\nlast', '': '', control: '\x9b31m' },
     error: '\x1b[2Jfailure',
+    rawMarkup: { value: '{bold}{red-fg}literal{/red-fg}{/bold}', array: ['[literal]', '{close}'] },
   });
   const text = renderAgentInfo(record);
   expect(text).toContain('Name: red');
@@ -36,6 +37,8 @@ test('readable agent info handles minimal records, multiline values and terminal
   const raw = renderAgentInfo(record, true);
   expect(raw).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
   expect(JSON.parse(raw)).toEqual(record);
+  expect(raw).toContain('{bold}{red-fg}literal{/red-fg}{/bold}');
+  expect(raw).toContain('"[literal]"');
 });
 
 test('invented plugin namespace is dynamically discoverable, filterable, and retained in raw JSON', () => {
@@ -71,12 +74,15 @@ test('global catalog unions agents, applies future-safe subtree rules, and treat
   const skills = agentInfoFields(one).find(field => field.path.endsWith('/skills'))!;
   expect(skills.path).toBe('/settings/extensions/comet/skills');
   expect(agentInfoFields(one).some(field => field.path.includes('/skills/0'))).toBe(false);
-  const rules = ['+/settings/extensions/comet/**'];
+  const rules = [{ path: '/settings/extensions/comet', scope: 'subtree' as const, visible: true }];
   expect(agentInfoRuleState('/settings/extensions/comet/newNamespace/added', rules)).toBe(true);
   expect(agentInfoRuleState('/settings/extensions/comet2/secret', rules)).toBe(false);
-  expect(agentInfoRuleState('/settings/extensions/comet/private', [...rules, '-/settings/extensions/comet/private/**'])).toBe(false);
-  expect(agentInfoRuleState('/settings/extensions/comet/private/public', [...rules, '-/settings/extensions/comet/private/**', '+/settings/extensions/comet/private/public'])).toBe(true);
-  expect(agentInfoRuleState('/settings/extensions/comet/legacy', ['/settings/extensions/comet/legacy'])).toBe(true);
+  expect(agentInfoRuleState('/settings/extensions/comet/private', [...rules, { path: '/settings/extensions/comet/private', scope: 'subtree', visible: false }])).toBe(false);
+  expect(agentInfoRuleState('/settings/extensions/comet/private/public', [...rules, { path: '/settings/extensions/comet/private', scope: 'subtree', visible: false }, { path: '/settings/extensions/comet/private/public', scope: 'exact', visible: true }])).toBe(true);
+  expect(agentInfoRuleState('/settings/extensions/comet/private', [{ path: '/settings/extensions/comet/private', scope: 'exact', visible: false }, { path: '/settings/extensions/comet/private', scope: 'subtree', visible: true }])).toBe(false);
+  expect(agentInfoRuleState('/metadata/**', ['/metadata/**'])).toBe(true);
+  expect(agentInfoRuleState('/metadata/**/secret', ['/metadata/**'])).toBe(false);
+  expect(agentInfoRuleState('/settings/extensions/comet/legacy', ['/settings/extensions/comet/legacy', '/settings/extensions/comet/legacy'])).toBe(true);
   expect(renderAgentInfo(one, false, rules)).toContain('• alpha');
   expect(renderAgentInfo(two, false, rules)).toContain('later');
 });

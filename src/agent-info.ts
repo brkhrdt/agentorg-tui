@@ -50,21 +50,26 @@ export function agentInfoCatalog(agents: Iterable<Agent>): AgentInfoCatalogNode[
   for (const agent of agents) for (const [key, value] of Object.entries(agent)) visit(value, [key]);
   return [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
-export function agentInfoRuleState(path: string, rules: readonly string[], defaults: readonly string[] = []): boolean {
-  let best = -1, visible = defaults.some(item => item === path || path.startsWith(`${item}/`));
+export interface AgentInfoRule { path: string; scope: 'exact' | 'subtree'; visible: boolean }
+/** Legacy strings were exact paths; never infer wildcard semantics from their spelling. */
+export function normalizeAgentInfoRules(value: readonly (string | AgentInfoRule)[]): AgentInfoRule[] {
+  return value.map(rule => typeof rule === 'string'
+    ? { path: rule, scope: 'exact', visible: true }
+    : { path: rule.path, scope: rule.scope, visible: rule.visible });
+}
+export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = []): boolean {
+  let best = -1, bestScope = -1, visible = defaults.some(item => item === path || path.startsWith(`${item}/`));
   for (let i = 0; i < rules.length; i++) {
-    const rule = rules[i]!;
-    const include = rule[0] === '+' ? true : rule[0] === '-' ? false : true;
-    const body = rule[0] === '+' || rule[0] === '-' ? rule.slice(1) : rule;
-    const subtree = body.endsWith('/**');
-    const base = subtree ? body.slice(0, -3) : body;
-    const match = subtree ? (path === base || path.startsWith(`${base}/`)) : path === base;
-    if (match && base.length >= best) { best = base.length; visible = include; }
+    const candidate = rules[i]!;
+    const rule: AgentInfoRule = typeof candidate === 'string' ? { path: candidate, scope: 'exact', visible: true } : candidate;
+    const match = rule.scope === 'subtree' ? (path === rule.path || path.startsWith(`${rule.path}/`)) : path === rule.path;
+    const scopeRank = rule.scope === 'exact' ? 1 : 0;
+    if (match && (rule.path.length > best || (rule.path.length === best && scopeRank >= bestScope))) { best = rule.path.length; bestScope = scopeRank; visible = rule.visible; }
   }
   return visible;
 }
-export function defaultAgentInfoFields(_agent?: Agent): string[] {
-  return ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'];
+export function defaultAgentInfoFields(_agent?: Agent): AgentInfoRule[] {
+  return ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'].map(path => ({ path, scope: 'exact', visible: true }));
 }
 function valueLines(value: unknown, indent: number, label: string): string[] {
   const prefix = ' '.repeat(indent) + label;
@@ -82,7 +87,7 @@ function valueLines(value: unknown, indent: number, label: string): string[] {
 }
 
 /** Complete public agent record from the snapshot, including unknown fields. */
-export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: readonly string[], showAll = false, colors?: { heading: string; status: string }): string {
+export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: readonly (string | AgentInfoRule)[], showAll = false, colors?: { heading: string; status: string }): string {
   const style = (text: string): string => {
     if (!colors) return text;
     const headings = new Set(['OVERVIEW', 'WORKSPACE', 'SESSION', 'AGENT', 'HARNESS SETTINGS', 'METADATA / PLUGIN STATE']);
@@ -93,12 +98,12 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
       return safe;
     }).join('\n');
   };
-  if (raw) return style(jsonText(agent, 2));
+  if (raw) return jsonText(agent, 2);
   const lines: string[] = [];
   if (visibleFields) {
     const state = String(agent.state ?? 'unknown').toUpperCase();
     lines.push(`@${clean(agent.name)}  ● ${clean(state)}`, '─'.repeat(48));
-    const defaults = visibleFields === undefined ? defaultAgentInfoFields(agent) : [];
+    const defaults = visibleFields === undefined ? defaultAgentInfoFields(agent).map(rule => rule.path) : [];
     const visible = (path: string): boolean => agentInfoRuleState(path, visibleFields, defaults);
     const labels = new Map<string, string>(sections.flatMap(([, fields]) => fields.map(([key, label]) => [key, label])));
     const walk = (value: unknown, parts: string[], output: string[]): void => {

@@ -91,6 +91,27 @@ test('settings round-trip defaults, level-zero visibility, plugin levels and inv
   } finally { await mock.close(); }
 });
 
+test('Agent Info rules migrate legacy paths literally and retain typed duplicate precedence on disk', async () => {
+  const mock = await mockServer(() => {});
+  try {
+    const path = join(mock.directory, 'agent-info.json');
+    await writeFile(path, JSON.stringify({ levels: {}, agentInfoVisibleFields: ['/metadata/**', '+/name', '-/name', '+/name'] }));
+    const legacy = await Settings.load(path);
+    expect(legacy.agentInfoVisibleFields).toEqual([
+      { path: '/metadata/**', scope: 'exact', visible: true },
+      { path: '+/name', scope: 'exact', visible: true },
+      { path: '-/name', scope: 'exact', visible: true },
+      { path: '+/name', scope: 'exact', visible: true },
+    ]);
+    await legacy.save(path);
+    const typed = await Settings.load(path);
+    expect(typed.agentInfoVisibleFields).toEqual(legacy.agentInfoVisibleFields);
+    typed.agentInfoVisibleFields = [];
+    await typed.save(path);
+    expect((await Settings.load(path)).agentInfoVisibleFields).toEqual([]);
+  } finally { await mock.close(); }
+});
+
 test('session readiness, fixed-target backwards tail pages, expiry, live dedup and interrupting prompt', async () => {
   const history = [event(1), event(2), event(3)];
   const requests: any[] = [];
