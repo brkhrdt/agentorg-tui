@@ -433,6 +433,7 @@ export class UI {
         }
         const query = effectiveSpan?.kind === 'mention' ? effectiveSpan.query : undefined;
         if (query && thisUI.dismissedMention !== query && ((mentionActive && thisUI.mentionResults.length) || thisUI.currentMentionResults(query).length)) { thisUI.acceptMention(); return; }
+        return; // Consume stale/unmatched Tab instead of inserting a literal tab into the draft.
       }
       if ((ch === ' ' || key.name === 'space') && compose && mentionActive) {
         thisUI.cancelMentionCompletion();
