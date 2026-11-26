@@ -21,12 +21,17 @@ const keyLabel = (key: string): string => /^[\w.:/-]+$/.test(key) ? key : jsonTe
 /** Stable, unambiguous paths: JSON Pointer escaping for arbitrary plugin keys. */
 export const agentInfoPath = (parts: readonly string[]): string => parts.map(part => `/${part.replace(/~/g, '~0').split('/').join('~1')}`).join('');
 /** Restore a Blessed scrollable list's viewport without moving its selected item. */
-export function restoreListViewportOrigin(list: { childBase: number; childOffset: number }, origin: number): void {
-  list.childBase = Math.max(0, origin);
+export function restoreListViewportOrigin(list: { childBase: number; childOffset: number }, origin: number, selectedRow?: number, visibleRows?: number): void {
+  let top = Math.max(0, origin);
+  if (selectedRow !== undefined && visibleRows !== undefined && visibleRows > 0) {
+    if (selectedRow < top) top = selectedRow;
+    else if (selectedRow >= top + visibleRows) top = selectedRow - visibleRows + 1;
+  }
+  list.childBase = top;
   list.childOffset = 0;
 }
 function blessedLiteral(text: string): string {
-  return `{escape}${text.replaceAll('{/escape}', '{/escape}{open}{escape}/escape}{/escape}{escape}')}{/escape}`;
+  return text.replace(/[{}]/g, character => character === '{' ? '{open}' : '{close}');
 }
 export const agentInfoFields = (agent: Agent): { path: string; label: string }[] => {
   const result: { path: string; label: string }[] = [];
@@ -40,19 +45,20 @@ export const agentInfoFields = (agent: Agent): { path: string; label: string }[]
   for (const [key, value] of Object.entries(agent)) visit(value, [key]);
   return result;
 };
-export interface AgentInfoCatalogNode { path: string; label: string; kind: 'group' | 'field' }
+export interface AgentInfoCatalogNode { path: string; label: string; kind: 'group' | 'field'; renderable?: boolean }
 export function agentInfoCatalog(agents: Iterable<Agent>): AgentInfoCatalogNode[] {
   const nodes = new Map<string, AgentInfoCatalogNode>();
   const core = ['name','id','parentId','state','revision','createdAt','updatedAt','removedAt','error','sessionId','sessionNumber','generation','settings.model','settings.harness','settings.provider','settings.cwd','settings.extensions'];
   for (const field of core) {
     const parts = field.split('.');
-    for (let i = 1; i <= parts.length; i++) { const pathParts = parts.slice(0, i); const path = agentInfoPath(pathParts); nodes.set(path, { path, label: pathParts.map(keyLabel).join(' · '), kind: i === parts.length && field !== 'settings.extensions' ? 'field' : 'group' }); }
+    for (let i = 1; i <= parts.length; i++) { const pathParts = parts.slice(0, i); const path = agentInfoPath(pathParts); nodes.set(path, { path, label: pathParts.map(keyLabel).join(' · '), kind: i === parts.length && field !== 'settings.extensions' ? 'field' : 'group', renderable: false }); }
   }
   const visit = (value: unknown, parts: string[]): void => {
     const path = agentInfoPath(parts);
     const kind = value !== null && typeof value === 'object' && !Array.isArray(value) ? 'group' : 'field';
     const prior = nodes.get(path);
-    nodes.set(path, { path, label: parts.map(keyLabel).join(' · '), kind: prior?.kind === 'group' || kind === 'group' ? 'group' : 'field' });
+    const renderable = kind === 'group' ? Object.keys(value as Record<string, unknown>).length === 0 : true;
+    nodes.set(path, { path, label: parts.map(keyLabel).join(' · '), kind: prior?.kind === 'group' || kind === 'group' ? 'group' : 'field', renderable: !!prior?.renderable || renderable });
     if (kind === 'group') for (const [key, child] of Object.entries(value as Record<string, unknown>)) visit(child, [...parts, key]);
   };
   for (const agent of agents) for (const [key, value] of Object.entries(agent)) visit(value, [key]);
@@ -78,7 +84,7 @@ export function agentInfoRuleState(path: string, rules: readonly (string | Agent
 }
 export function agentInfoCatalogGroupState(node: AgentInfoCatalogNode, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[]): 'all' | 'none' | 'mixed' {
   const scope = node.kind === 'group' ? nodes.filter(candidate => candidate.path === node.path || candidate.path.startsWith(`${node.path}/`)) : [node];
-  const candidates = scope.filter(candidate => candidate.kind === 'field' || (candidate.kind === 'group' && !scope.some(other => other.path.startsWith(`${candidate.path}/`))));
+  const candidates = scope.filter(candidate => candidate.kind === 'field' || candidate.renderable === true);
   const states = (candidates.length ? candidates : [node]).map(candidate => agentInfoRuleState(candidate.path, rules));
   return states.every(Boolean) ? 'all' : states.some(Boolean) ? 'mixed' : 'none';
 }
@@ -106,6 +112,7 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
     if (!colors) return text;
     const headings = new Set(['OVERVIEW', 'WORKSPACE', 'SESSION', 'AGENT', 'HARNESS SETTINGS', 'METADATA / PLUGIN STATE']);
     return text.split('\n').map((line, index) => {
+      if (!line) return '';
       const literal = blessedLiteral(line);
       if (index === 0) return `{${colors.status}-fg}{bold}${literal}{/bold}{/${colors.status}-fg}`;
       if (headings.has(line) || line.startsWith('EXTENSION · ') || line.startsWith('PLUGIN · ')) return `{${colors.heading}-fg}{bold}${literal}{/bold}{/${colors.heading}-fg}`;

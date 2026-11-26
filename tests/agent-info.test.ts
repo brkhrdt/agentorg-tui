@@ -102,9 +102,15 @@ test('group checkbox state includes renderable empty-object paths and viewport a
   const group = nodes.find(node => node.path === '/metadata')!;
   expect(agentInfoCatalogGroupState(group, nodes, [{ path: '/metadata/empty', scope: 'exact', visible: true }])).toBe('mixed');
   expect(agentInfoCatalogGroupState(group, nodes, [{ path: '/metadata', scope: 'subtree', visible: true }])).toBe('all');
+  const merged = agentInfoCatalog([agent('empty', null, { metadata: { same: {} } }), agent('populated', null, { metadata: { same: { child: 'value' } } })]);
+  const mergedGroup = merged.find(node => node.path === '/metadata')!;
+  expect(merged.find(node => node.path === '/metadata/same')?.renderable).toBe(true);
+  expect(agentInfoCatalogGroupState(mergedGroup, merged, [{ path: '/metadata/same/child', scope: 'exact', visible: true }])).toBe('mixed');
   const viewport = { childBase: 16, childOffset: 3, selected: 40 };
-  restoreListViewportOrigin(viewport, 11);
-  expect(viewport).toEqual({ childBase: 11, childOffset: 0, selected: 40 });
+  restoreListViewportOrigin(viewport, 15, 18, 10);
+  expect(viewport).toEqual({ childBase: 15, childOffset: 0, selected: 40 });
+  restoreListViewportOrigin(viewport, 15, 22, 6);
+  expect(viewport).toEqual({ childBase: 17, childOffset: 0, selected: 40 });
 });
 
 test('dynamic headings are sanitized to one line', () => {
@@ -123,12 +129,13 @@ test('only settings extensions form extension sections; colored literals render 
   expect(plain).not.toContain('EXTENSION · demo');
   const colored = renderAgentInfo(record, false, selected, false, { heading: 'blue', status: 'green' });
   expect(colored).not.toContain('[[value]');
-  expect(colored).toContain('{escape}');
+  expect(colored).toContain('{open}');
   const screen = blessed.screen({ input: new PassThrough(), output: new PassThrough(), terminal: 'xterm-256color', smartCSR: false, warnings: false });
   try {
     const box = blessed.box({ parent: screen, tags: true });
     const parsed = (box as any)._parseTags(colored);
     expect(stripAnsi(parsed)).toContain('{demo}[value]{/escape}');
+    expect(stripAnsi(parsed)).toBe(plain);
   } finally { screen.destroy(); }
 });
 

@@ -1199,10 +1199,11 @@ export class UI {
     this.keyContext = { view: this.view, index: this.menuIndex, ...(visibleRow ? { infoAnchor: visibleRow } : {}) };
     this.setView('keys');
   }
-  private restoreInfoPickerViewport(anchorKey: string): void {
-    const origin = this.infoPickerRenderedRowKeys.indexOf(anchorKey);
-    if (origin < 0) return;
-    restoreListViewportOrigin(this.menu as unknown as { childBase: number; childOffset: number }, origin);
+  private restoreInfoPickerViewport(anchorKey?: string): void {
+    const anchored = anchorKey ? this.infoPickerRenderedRowKeys.indexOf(anchorKey) : -1;
+    const origin = anchored >= 0 ? anchored : this.menu.childBase;
+    const visibleRows = Math.max(1, Number(this.menu.height) - Number(this.menu.iheight));
+    restoreListViewportOrigin(this.menu as unknown as { childBase: number; childOffset: number }, origin, this.menuIndex, visibleRows);
     this.screen.render();
   }
   private restoreKeyContext(): void {
@@ -2712,7 +2713,7 @@ export class UI {
         const bits = node.path.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
         const inExtensionNamespace = bits[0] === 'settings' && bits[1] === 'extensions' && !!bits[2];
         const group = inExtensionNamespace ? `EXTENSION · ${bits[2]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : bits[1] === 'extensions' ? 'EXTENSIONS' : 'OVERVIEW') : ['metadata','skills','volumes'].includes(bits[0] ?? '') ? `PLUGIN / ${bits[0]}` : 'AGENT';
-        if (group !== previousGroup) { fieldRows.push(`── ${clean(group).replace(/[\r\n]/g, ' ')} ──`); rowKeys.push(`header:${group}`); previousGroup = group; }
+        if (group !== previousGroup) { fieldRows.push(`── ${clean(group).replace(/[\r\n]/g, ' ')} ──`); rowKeys.push(`header:${group}:${node.path}`); previousGroup = group; }
         this.infoPickerIndices.push(fieldRows.length);
         const state = this.infoPickerGroupState(node);
         const checked = state === 'all' ? 'x' : state === 'mixed' ? '~' : ' ';
@@ -2728,7 +2729,6 @@ export class UI {
       this.infoPickerRenderedRows = fieldRows;
       this.infoPickerRenderedRowKeys = rowKeys;
       this.infoPickerRendered = true;
-      if (structureChanged && oldAnchor) this.restoreInfoPickerViewport(oldAnchor);
       const currentIndex = nodes.findIndex(node => node.path === this.infoPickerSelectedPath);
       if (currentIndex < 0) this.infoPickerSelectedPath = nodes[0]?.path ?? '';
       const selectedIndex = currentIndex >= 0 ? currentIndex : 0;
@@ -2736,6 +2736,7 @@ export class UI {
         this.menuIndex = this.infoPickerIndices[selectedIndex] ?? 0;
         this.menu.select(this.menuIndex);
       }
+      if (structureChanged || !this.infoPickerKeepViewport) this.restoreInfoPickerViewport(oldAnchor);
       this.infoPickerKeepViewport = false;
       this.updating = false;
       this.footer.setContent(' ↑↓ select  Space toggle field / subtree  s Save  Esc Cancel · mixed = partial');
