@@ -35,7 +35,11 @@ export function matchesPathCandidate(query: string, typedPrefix: string, rawName
 
 export function acceptedDirectoryPath(value: string, start: number): string | undefined {
   const query = value.slice(start);
-  return query.startsWith('./') && !hasUnescapedWhitespace(query.slice(2)) ? query : undefined;
+  return query.startsWith('./') && !hasUnescapedWhitespace(query.slice(2)) && !/[\r\n\u0000-\u001f]/u.test(query) ? query : undefined;
+}
+
+export function suppressInvalidPathForProse(query: string): boolean {
+  return hasUnescapedWhitespace(query);
 }
 
 export function scheduleComposeLoading(isCurrent: () => boolean, show: () => void, delay = 200): ReturnType<typeof setTimeout> {

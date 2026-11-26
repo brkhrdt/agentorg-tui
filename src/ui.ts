@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { acceptedDirectoryPath, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, type ComposeSpan } from './compose-completion.js';
+import { acceptedDirectoryPath, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -2026,7 +2026,7 @@ export class UI {
       if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       if (!current()) return;
       this.composeCandidates = [];
-      this.composeStatus = error instanceof ApiError && error.code === 'INVALID_PATH' && /\s/u.test(lookup.span.query) ? undefined : (error as Error).message;
+      this.composeStatus = error instanceof ApiError && error.code === 'INVALID_PATH' && suppressInvalidPathForProse(lookup.span.query) ? undefined : (error as Error).message;
       this.composeShift = true; this.draw();
     }).finally(() => {
       this.composeInFlight = false;

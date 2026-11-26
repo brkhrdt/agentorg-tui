@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { acceptedDirectoryPath, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, scheduleComposeLoading } from '../src/compose-completion.js';
+import { acceptedDirectoryPath, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse } from '../src/compose-completion.js';
 
 describe('compose completion spans', () => {
   afterEach(() => vi.useRealTimers());
@@ -65,6 +65,9 @@ describe('compose completion spans', () => {
     expect(composeSpan('./dir\\ ./foo', active)).toEqual({ kind: 'path', start: 0, query: './dir\\ ./foo' });
     expect(acceptedDirectoryPath('./src/ prose', 0)).toBeUndefined();
     expect(acceptedDirectoryPath('./src/child', 0)).toBe('./src/child');
+    expect(acceptedDirectoryPath('./src/\u0000child', 0)).toBeUndefined();
+    expect(suppressInvalidPathForProse('./src file')).toBe(true);
+    expect(suppressInvalidPathForProse('./src\\ file')).toBe(false);
   });
   test('candidate matching decodes only the typed prefix, not raw candidate names', () => {
     expect(matchesPathCandidate('./folder\\ name', './folder\\ ', 'name')).toBe(true);
