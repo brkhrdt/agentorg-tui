@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoCatalog, agentInfoRuleState, defaultAgentInfoFields, renderAgentInfo, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoRuleState, defaultAgentInfoFields, renderAgentInfo, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -305,8 +305,16 @@ export class UI {
     });
     this.menu.on('select item', (_item, index) => {
       if (!this.updating) {
+        if (this.view === 'agent-info-fields') {
+          let option = this.infoPickerIndices.indexOf(index);
+          if (option < 0 && this.infoPickerIndices.length) {
+            option = this.infoPickerIndices.reduce((best, row, candidate) => Math.abs(row - index) < Math.abs(this.infoPickerIndices[best]! - index) ? candidate : best, 0);
+            this.updating = true; this.menu.select(this.infoPickerIndices[option]!); this.updating = false;
+            index = this.infoPickerIndices[option]!;
+          }
+          this.infoPickerSelectedPath = this.infoPickerNodes[option]?.path ?? this.infoPickerSelectedPath;
+        }
         this.menuIndex = index; this.previewIndex = 0;
-        if (this.view === 'agent-info-fields') { const option = this.infoPickerIndices.indexOf(index); this.infoPickerSelectedPath = this.infoPickerNodes[option]?.path ?? this.infoPickerSelectedPath; }
         if (['levels', 'agent-edit', 'agent-skills'].includes(this.view)) this.scheduleDraw();
       }
     });
@@ -314,11 +322,11 @@ export class UI {
       widget.key(['h', '?', 'r', 'x', 'S-r', 'p', 'd', 'c', 's', 'f', 'l', 't', 'v', 'q', 'n', 'e', 'y', 'a', 'i', 'u', '+', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'S-s', 'S-l', 'm', '/', 'S-j', 'b', 'z', 'j', 'space', 'up', 'down', 'left', 'right', 'enter', 'escape', 'tab', 'pageup', 'pagedown', 'home', 'end', 'C-home', 'C-end'], (ch, key) => {
         const binding = key.full === 'C-home' || key.full === 'C-end' ? key.full :
           ['space', 'up', 'down', 'left', 'right', 'enter', 'escape', 'pageup', 'pagedown', 'home', 'end', 'tab'].includes(key.name) ? key.name : ch;
-        if (binding === '?') this.openKeys();
+        if (binding === '?' && this.view !== 'keys') this.openKeys();
         else if (this.view === 'tree' && binding === 'tab') this.toggleSelectedBranch();
         else if (this.view === 'keys') {
           if (binding === 'escape') this.restoreKeyContext();
-          else this.invokeKey(binding === 'enter' ? this.keyActions[this.menuIndex]?.key ?? '' : binding);
+          else if (!['up', 'down', 'pageup', 'pagedown', 'home', 'end'].includes(binding)) this.invokeKey(binding === 'enter' ? this.keyActions[this.menuIndex]?.key ?? '' : binding);
         } else this.contextActions().find(action => action.key === binding)?.run();
       });
     }
@@ -1191,13 +1199,18 @@ export class UI {
     this.keyContext = { view: this.view, index: this.menuIndex, ...(visibleRow ? { infoAnchor: visibleRow } : {}) };
     this.setView('keys');
   }
+  private restoreInfoPickerViewport(anchorKey: string): void {
+    const origin = this.infoPickerRenderedRowKeys.indexOf(anchorKey);
+    if (origin < 0) return;
+    restoreListViewportOrigin(this.menu as unknown as { childBase: number; childOffset: number }, origin);
+    this.screen.render();
+  }
   private restoreKeyContext(): void {
     const context = this.keyContext;
     if (!context) return;
     this.setView(context.view); this.menuIndex = context.index; this.draw();
     if (context.view === 'agent-info-fields' && context.infoAnchor) {
-      const anchor = this.infoPickerRenderedRowKeys.indexOf(context.infoAnchor);
-      if (anchor >= 0) { this.menu.setScroll(anchor); this.screen.render(); }
+      this.restoreInfoPickerViewport(context.infoAnchor);
     }
   }
   private invokeKey(key: string): void {
@@ -1228,10 +1241,7 @@ export class UI {
     this.menu.select(this.menuIndex); this.draw();
   }
   private infoPickerGroupState(node: AgentInfoCatalogNode): 'all' | 'none' | 'mixed' {
-    const descendants = node.kind === 'group' ? this.infoPickerNodes.filter(candidate => candidate.kind === 'field' && candidate.path.startsWith(`${node.path}/`)) : [node];
-    const candidates = descendants.length ? descendants : [node];
-    const states = candidates.map(candidate => agentInfoRuleState(candidate.path, this.infoDraft));
-    return states.every(Boolean) ? 'all' : states.some(Boolean) ? 'mixed' : 'none';
+    return agentInfoCatalogGroupState(node, this.infoPickerNodes, this.infoDraft);
   }
   private toggleInfoPicker(): void {
     const index = this.infoPickerIndices.indexOf(this.menuIndex);
@@ -2700,8 +2710,8 @@ export class UI {
       const rowKeys: string[] = [];
       for (const node of nodes) {
         const bits = node.path.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
-        const extensionAt = bits.indexOf('extensions');
-        const group = extensionAt >= 0 && bits[extensionAt + 1] ? `EXTENSION · ${bits[extensionAt + 1]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : bits[1] === 'extensions' ? 'EXTENSIONS' : 'OVERVIEW') : ['metadata','skills','volumes'].includes(bits[0] ?? '') ? `PLUGIN / ${bits[0]}` : 'AGENT';
+        const inExtensionNamespace = bits[0] === 'settings' && bits[1] === 'extensions' && !!bits[2];
+        const group = inExtensionNamespace ? `EXTENSION · ${bits[2]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : bits[1] === 'extensions' ? 'EXTENSIONS' : 'OVERVIEW') : ['metadata','skills','volumes'].includes(bits[0] ?? '') ? `PLUGIN / ${bits[0]}` : 'AGENT';
         if (group !== previousGroup) { fieldRows.push(`── ${clean(group).replace(/[\r\n]/g, ' ')} ──`); rowKeys.push(`header:${group}`); previousGroup = group; }
         this.infoPickerIndices.push(fieldRows.length);
         const state = this.infoPickerGroupState(node);
@@ -2718,10 +2728,7 @@ export class UI {
       this.infoPickerRenderedRows = fieldRows;
       this.infoPickerRenderedRowKeys = rowKeys;
       this.infoPickerRendered = true;
-      if (structureChanged && oldAnchor) {
-        const anchorIndex = rowKeys.indexOf(oldAnchor);
-        if (anchorIndex >= 0) this.menu.setScroll(anchorIndex);
-      }
+      if (structureChanged && oldAnchor) this.restoreInfoPickerViewport(oldAnchor);
       const currentIndex = nodes.findIndex(node => node.path === this.infoPickerSelectedPath);
       if (currentIndex < 0) this.infoPickerSelectedPath = nodes[0]?.path ?? '';
       const selectedIndex = currentIndex >= 0 ? currentIndex : 0;

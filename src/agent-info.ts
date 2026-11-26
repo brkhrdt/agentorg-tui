@@ -20,6 +20,14 @@ const jsonText = (value: unknown, indent?: number): string => JSON.stringify(val
 const keyLabel = (key: string): string => /^[\w.:/-]+$/.test(key) ? key : jsonText(key);
 /** Stable, unambiguous paths: JSON Pointer escaping for arbitrary plugin keys. */
 export const agentInfoPath = (parts: readonly string[]): string => parts.map(part => `/${part.replace(/~/g, '~0').split('/').join('~1')}`).join('');
+/** Restore a Blessed scrollable list's viewport without moving its selected item. */
+export function restoreListViewportOrigin(list: { childBase: number; childOffset: number }, origin: number): void {
+  list.childBase = Math.max(0, origin);
+  list.childOffset = 0;
+}
+function blessedLiteral(text: string): string {
+  return `{escape}${text.replaceAll('{/escape}', '{/escape}{open}{escape}/escape}{/escape}{escape}')}{/escape}`;
+}
 export const agentInfoFields = (agent: Agent): { path: string; label: string }[] => {
   const result: { path: string; label: string }[] = [];
   const visit = (value: unknown, parts: string[]): void => {
@@ -68,6 +76,12 @@ export function agentInfoRuleState(path: string, rules: readonly (string | Agent
   }
   return visible;
 }
+export function agentInfoCatalogGroupState(node: AgentInfoCatalogNode, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[]): 'all' | 'none' | 'mixed' {
+  const scope = node.kind === 'group' ? nodes.filter(candidate => candidate.path === node.path || candidate.path.startsWith(`${node.path}/`)) : [node];
+  const candidates = scope.filter(candidate => candidate.kind === 'field' || (candidate.kind === 'group' && !scope.some(other => other.path.startsWith(`${candidate.path}/`))));
+  const states = (candidates.length ? candidates : [node]).map(candidate => agentInfoRuleState(candidate.path, rules));
+  return states.every(Boolean) ? 'all' : states.some(Boolean) ? 'mixed' : 'none';
+}
 export function defaultAgentInfoFields(_agent?: Agent): AgentInfoRule[] {
   return ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'].map(path => ({ path, scope: 'exact', visible: true }));
 }
@@ -92,10 +106,10 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
     if (!colors) return text;
     const headings = new Set(['OVERVIEW', 'WORKSPACE', 'SESSION', 'AGENT', 'HARNESS SETTINGS', 'METADATA / PLUGIN STATE']);
     return text.split('\n').map((line, index) => {
-      const safe = line.replace(/\[/g, '[[').replace(/\{/g, '{open}').replace(/\}/g, '{close}');
-      if (index === 0) return `{${colors.status}-fg}{bold}${safe}{/bold}{/${colors.status}-fg}`;
-      if (headings.has(line) || line.startsWith('EXTENSION · ') || line.startsWith('PLUGIN · ')) return `{${colors.heading}-fg}{bold}${safe}{/bold}{/${colors.heading}-fg}`;
-      return safe;
+      const literal = blessedLiteral(line);
+      if (index === 0) return `{${colors.status}-fg}{bold}${literal}{/bold}{/${colors.status}-fg}`;
+      if (headings.has(line) || line.startsWith('EXTENSION · ') || line.startsWith('PLUGIN · ')) return `{${colors.heading}-fg}{bold}${literal}{/bold}{/${colors.heading}-fg}`;
+      return literal;
     }).join('\n');
   };
   if (raw) return jsonText(agent, 2);

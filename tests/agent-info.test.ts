@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest';
-import { agentInfoCatalog, agentInfoFields, agentInfoPath, agentInfoRuleState, renderAgentInfo } from '../src/agent-info.js';
+import { PassThrough } from 'node:stream';
+import blessed from 'blessed';
+import stripAnsi from 'strip-ansi';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoFields, agentInfoPath, agentInfoRuleState, renderAgentInfo, restoreListViewportOrigin } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -93,12 +96,40 @@ test('global catalog unions agents, applies future-safe subtree rules, and treat
   expect(renderAgentInfo(two, false, rules)).toContain('later');
 });
 
+test('group checkbox state includes renderable empty-object paths and viewport anchor is independent of selection', () => {
+  const record = agent('root', null, { metadata: { empty: {}, shown: 'value' } });
+  const nodes = agentInfoCatalog([record]);
+  const group = nodes.find(node => node.path === '/metadata')!;
+  expect(agentInfoCatalogGroupState(group, nodes, [{ path: '/metadata/empty', scope: 'exact', visible: true }])).toBe('mixed');
+  expect(agentInfoCatalogGroupState(group, nodes, [{ path: '/metadata', scope: 'subtree', visible: true }])).toBe('all');
+  const viewport = { childBase: 16, childOffset: 3, selected: 40 };
+  restoreListViewportOrigin(viewport, 11);
+  expect(viewport).toEqual({ childBase: 11, childOffset: 0, selected: 40 });
+});
+
 test('dynamic headings are sanitized to one line', () => {
   const record = agent('root', null, { settings: { extensions: { 'unsafe\nnamespace': { value: 'shown' } } }, 'plugin\nheading': { value: 'also shown' } });
   const text = renderAgentInfo(record, false, agentInfoFields(record).map(field => field.path));
   expect(text).toContain('EXTENSION · unsafe namespace');
   expect(text).toContain('PLUGIN · plugin heading');
   expect(text.split('\n').some(line => line === 'namespace' || line === 'heading')).toBe(false);
+});
+
+test('only settings extensions form extension sections; colored literals render unchanged', () => {
+  const record = agent('root', null, { metadata: { extensions: { demo: { value: '{demo}[value]{/escape}' } } } });
+  const selected = agentInfoFields(record).map(field => field.path);
+  const plain = renderAgentInfo(record, false, selected);
+  expect(plain).toContain('METADATA / PLUGIN STATE');
+  expect(plain).not.toContain('EXTENSION · demo');
+  const colored = renderAgentInfo(record, false, selected, false, { heading: 'blue', status: 'green' });
+  expect(colored).not.toContain('[[value]');
+  expect(colored).toContain('{escape}');
+  const screen = blessed.screen({ input: new PassThrough(), output: new PassThrough(), terminal: 'xterm-256color', smartCSR: false, warnings: false });
+  try {
+    const box = blessed.box({ parent: screen, tags: true });
+    const parsed = (box as any)._parseTags(colored);
+    expect(stripAnsi(parsed)).toContain('{demo}[value]{/escape}');
+  } finally { screen.destroy(); }
 });
 
 test('agent info does not truncate long or deeply nested values', () => {

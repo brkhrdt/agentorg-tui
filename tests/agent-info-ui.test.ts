@@ -44,7 +44,7 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     client.keys('j'); await client.visible('"parentId": null');
     client.keys('\x1b[F'); await client.visible('"sessionId": "root-session"');
     client.keys('j'); await client.visible('@coordinator');
-    client.keys('\x1b[6~'); await client.visible('VAR_20: value-20');
+    client.keys('\x1b[6~'); await waitFor(() => /VAR_20:\s+value-20/.test(client.screen()));
     expect(client.screen()).not.toContain('@coordinator');
     client.keys('\x1b[F'); await client.visible('TAIL_ORIGINAL');
     await client.visible('WRAPPED_END');
@@ -82,6 +82,9 @@ test('invented extension fields appear in summary and grouped picker, and visibi
     client.keys('a'); await client.visible('EXTENSION · invented_extension'); await client.visible('fixture-secret');
     client.keys('a'); client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('EXTENSION · invented_extension');
+    client.keys('?'); await client.visible('Keys · agent-info-fields');
+    client.keys('\u001b[B'); await client.visible('Keys · agent-info-fields');
+    client.keys('\x1b'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     client.keys('\u001b[B'); client.keys(' '); await client.visible('[x] Parent');
     client.keys('s'); await client.visible('Agent info · root');
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
