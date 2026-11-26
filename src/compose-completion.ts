@@ -42,12 +42,46 @@ export function suppressInvalidPathForProse(query: string): boolean {
   return hasUnescapedWhitespace(query);
 }
 
-export function composeLookupDraftIsCurrent(request: number, activeRequest: number, draft: string, currentDraft: string): boolean {
-  return request === activeRequest && draft === currentDraft;
-}
+export interface ComposeLookupToken { request: number; draft: string }
 
-export function scheduleComposeLoading(isCurrent: () => boolean, show: () => void, delay = 200): ReturnType<typeof setTimeout> {
-  return setTimeout(() => { if (isCurrent()) show(); }, delay);
+export class ComposeCompletionController {
+  private currentRequest = 0;
+  private currentDraft = '';
+  private loadingTimer?: ReturnType<typeof setTimeout>;
+
+  begin(request: number, draft: string): ComposeLookupToken {
+    this.cancelLoading();
+    this.currentRequest = request; this.currentDraft = draft;
+    return { request, draft };
+  }
+
+  invalidate(): void { this.currentRequest++; this.currentDraft = ''; this.cancelLoading(); }
+
+  isCurrent(token: ComposeLookupToken, currentDraft: string): boolean {
+    return token.request === this.currentRequest && token.draft === this.currentDraft && token.draft === currentDraft;
+  }
+
+  scheduleLoading(token: ComposeLookupToken, currentDraft: () => string, isContextCurrent: () => boolean, show: () => void, delay = 200): void {
+    this.cancelLoading();
+    this.loadingTimer = setTimeout(() => {
+      this.loadingTimer = undefined;
+      if (this.isCurrent(token, currentDraft()) && isContextCurrent()) show();
+    }, delay);
+  }
+
+  settle(token: ComposeLookupToken): void {
+    if (token.request === this.currentRequest) this.cancelLoading();
+  }
+
+  runIfCurrent<T>(token: ComposeLookupToken, currentDraft: string, apply: () => T): T | undefined {
+    if (!this.isCurrent(token, currentDraft)) return;
+    return apply();
+  }
+
+  private cancelLoading(): void {
+    if (this.loadingTimer) clearTimeout(this.loadingTimer);
+    this.loadingTimer = undefined;
+  }
 }
 
 /** Completion is deliberately end-of-draft only, matching Blessed's composer behavior. */

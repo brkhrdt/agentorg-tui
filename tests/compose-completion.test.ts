@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { acceptedDirectoryPath, composeLookupDraftIsCurrent, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse } from '../src/compose-completion.js';
+import { acceptedDirectoryPath, ComposeCompletionController, composeSpan, decodePathQuery, escapePathInsertion, hasUnescapedWhitespace, matchComposeCandidates, matchesPathCandidate, replaceComposeSpan, suppressInvalidPathForProse } from '../src/compose-completion.js';
 
 describe('compose completion spans', () => {
   afterEach(() => vi.useRealTimers());
@@ -46,37 +46,39 @@ describe('compose completion spans', () => {
     expect(hasUnescapedWhitespace('./my\\ folder')).toBe(false);
     expect(hasUnescapedWhitespace('./my folder')).toBe(true);
   });
-  test('fast ./ok miss, later space invalidation, and late result/Tab state stay coherent', async () => {
+  test('production completion controller handles fast miss, stale resolution, and guarded Tab', async () => {
     vi.useFakeTimers();
-    let request = 1, draft = './ok', status: string | undefined, candidates: { name: string }[] = [];
-    const fastTimer = scheduleComposeLoading(() => composeLookupDraftIsCurrent(1, request, './ok', draft), () => { status = 'Loading paths'; });
-    vi.advanceTimersByTime(50);
-    status = 'No matching paths'; // The deferred ./ok lookup resolves empty quickly.
-    clearTimeout(fastTimer);
-    vi.advanceTimersByTime(500);
-    expect(status).toBe('No matching paths');
+    const controller = new ComposeCompletionController();
+    let draft = './ok', status: string | undefined, candidates: { name: string }[] = [];
+    const fastToken = controller.begin(1, draft);
+    controller.scheduleLoading(fastToken, () => draft, () => true, () => { status = 'Loading paths'; });
+    const fastResponse = Promise.resolve<{ name: string }[]>([]).then(result => { controller.settle(fastToken); return controller.runIfCurrent(fastToken, draft, () => {
+      candidates = result; status = result.length ? undefined : 'No matching paths';
+    }); });
+    await vi.advanceTimersByTimeAsync(50); await fastResponse;
+    expect(status).toBe('No matching paths'); expect(candidates).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500); expect(status).toBe('No matching paths');
 
+    draft = './okay';
+    const lateToken = controller.begin(2, draft);
     let resolveLate!: (value: { name: string }[]) => void;
     const late = new Promise<{ name: string }[]>(resolve => { resolveLate = resolve; });
-    const lateDraft = './okay'; request = 2; draft = lateDraft; status = undefined;
-    void late.then(result => {
-      if (composeLookupDraftIsCurrent(2, request, lateDraft, draft)) { candidates = result; status = result.length ? undefined : 'No matching paths'; }
-    });
-    const staleTimer = scheduleComposeLoading(() => composeLookupDraftIsCurrent(2, request, lateDraft, draft), () => { status = 'Loading paths'; });
-    draft = './okay prose'; request = 3; status = undefined; // Unescaped space invalidates lookup and timer.
-    clearTimeout(staleTimer);
-    resolveLate([{ name: 'okay.txt' }]); // A late success cannot reopen the picker.
-    await Promise.resolve();
-    expect(status).toBeUndefined(); expect(candidates).toEqual([]);
+    void late.then(result => { controller.settle(lateToken); return controller.runIfCurrent(lateToken, draft, () => { candidates = result; status = undefined; }); });
+    controller.scheduleLoading(lateToken, () => draft, () => true, () => { status = 'Loading paths'; });
+    draft = './okay prose'; controller.invalidate(); status = undefined;
+    resolveLate([{ name: 'okay.txt' }]); await Promise.resolve();
+    expect(status).toBeUndefined(); expect(candidates).toEqual([]); // Late success cannot reopen picker.
     let errorStatus: string | undefined;
-    await Promise.reject(new Error('late failure')).catch(error => {
-      if (composeLookupDraftIsCurrent(2, request, lateDraft, draft)) errorStatus = String(error);
-    });
+    await Promise.reject(new Error('late failure')).catch(error => { controller.settle(lateToken); return controller.runIfCurrent(lateToken, draft, () => { errorStatus = String(error); }); });
     expect(errorStatus).toBeUndefined();
-    expect(composeLookupDraftIsCurrent(2, request, lateDraft, draft)).toBe(false); // Same guard rejects late errors.
-    expect(composeLookupDraftIsCurrent(3, request, draft, draft)).toBe(true);
-    const span = composeSpan('./ok.txt')!;
-    expect(replaceComposeSpan('./ok.txt', span, './ok.txt ')).toBe('./ok.txt '); // A current candidate is still Tab-acceptable.
+
+    draft = './ok.txt';
+    const currentToken = controller.begin(3, draft);
+    const span = composeSpan(draft)!;
+    controller.runIfCurrent(currentToken, draft, () => { candidates = [{ name: 'ok.txt' }]; });
+    let accepted: string | undefined;
+    controller.runIfCurrent(currentToken, draft, () => { accepted = replaceComposeSpan(draft, span, './ok.txt '); });
+    expect(accepted).toBe('./ok.txt '); // Current result passes the same guard used by Tab handling.
   });
   test('escaped whitespace does not create a later ./ boundary inside a path', () => {
     const active = composeSpan('./dir\\')!;

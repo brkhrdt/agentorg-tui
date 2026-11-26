@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { acceptedDirectoryPath, composeLookupDraftIsCurrent, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, scheduleComposeLoading, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
+import { acceptedDirectoryPath, ComposeCompletionController, composeSpan, composeWindow, escapePathInsertion, hasUnescapedWhitespace, matchesPathCandidate, pathLookupInput, replaceComposeSpan, suppressInvalidPathForProse, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -137,7 +137,7 @@ export class UI {
   private composeRequest = 0;
   private composeLookupKey?: string;
   private composeTimer?: ReturnType<typeof setTimeout>;
-  private composeLoadingTimer?: ReturnType<typeof setTimeout>;
+  private composeController = new ComposeCompletionController();
   private composeInFlight = false;
   private composeQueued?: { request: number; draft: string; recipient: string; cwd: string; sourceId: string; span: ComposeSpan };
   private composeDismissed?: string;
@@ -1932,7 +1932,7 @@ export class UI {
       const prefix = snapshot.span.query === './~' ? './~/' : slash >= 0 ? snapshot.span.query.slice(0, slash + 1) : '';
       const exactCandidate = snapshot.candidates.find(item => matchesPathCandidate(next.query, prefix, item.name));
       if (exactCandidate) {
-        if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+        this.composeController.invalidate();
         this.composeAcceptedFile = { recipient: recipient!, start: next.start, insertion: next.query, directory: exactCandidate.kind === 'directory', manual: true, snapshotSaturated: snapshot.saturated };
         this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;
         this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined;
@@ -1943,7 +1943,7 @@ export class UI {
       this.mentionOpen = false; this.mentionResults = []; this.mentionPanel.hide();
     }
     if (next?.kind !== 'path' || !recipient) {
-      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+      this.composeController.invalidate();
       const manualAnchorCurrent = !!recipient && this.composeAcceptedFile?.manual && this.composeAcceptedFile.recipient === recipient &&
         value.slice(this.composeAcceptedFile.start, this.composeAcceptedFile.start + this.composeAcceptedFile.insertion.length) === this.composeAcceptedFile.insertion;
       if (!manualAnchorCurrent) this.composeCandidateSnapshot = undefined;
@@ -1955,7 +1955,7 @@ export class UI {
       return;
     }
     if (!this.session.pathCompletion) {
-      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+      this.composeController.invalidate();
       this.composeRequest++; this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined;
       return;
     }
@@ -1963,21 +1963,21 @@ export class UI {
     if (this.composeDismissed && this.composeDismissed !== key) this.composeDismissed = undefined;
     this.composeSpan = next; this.composeRecipient = recipient;
     if (this.composeDismissed === key) {
-      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+      this.composeController.invalidate();
       this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;
       this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined; this.mentionPanel.hide(); return;
     }
     const agent = this.session.store.agents.get(recipient);
     const cwd = agent?.settings.cwd;
     if (typeof cwd !== 'string' || !cwd.length) {
-      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+      this.composeController.invalidate();
       this.composeSpan = next; this.composeCandidates = []; this.composeStatus = 'Recipient cwd unavailable';
       this.composeRequest++; this.draw(); return;
     }
     const sourceId = this.composePathSource.id;
     const lookupKey = JSON.stringify([recipient, cwd, sourceId, value, next.query]);
     if (lookupKey === this.composeLookupKey) return;
-    if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+    this.composeController.invalidate();
     this.composeLookupKey = lookupKey;
     const request = ++this.composeRequest, draft = value;
     this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeSelection = 0; this.composeStatus = undefined;
@@ -1991,18 +1991,17 @@ export class UI {
   private drainComposeLookup(): void {
     if (this.composeInFlight || !this.composeQueued) return;
     const lookup = this.composeQueued; this.composeQueued = undefined;
-    const current = () => !this.closing && composeLookupDraftIsCurrent(lookup.request, this.composeRequest, lookup.draft, this.composer.getValue()) &&
+    const lookupToken = this.composeController.begin(lookup.request, lookup.draft);
+    const current = () => !this.closing && lookup.request === this.composeRequest && this.composeController.isCurrent(lookupToken, this.composer.getValue()) &&
       this.currentMentionRecipient() === lookup.recipient && this.session.pathCompletion && this.composePathSource.id === lookup.sourceId &&
       this.session.store.agents.get(lookup.recipient)?.settings.cwd === lookup.cwd && this.session.status.startsWith('connected');
     if (!current()) return;
     this.composeInFlight = true;
-    if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer);
-    this.composeLoadingTimer = scheduleComposeLoading(current, () => {
-      this.composeLoadingTimer = undefined;
+    this.composeController.scheduleLoading(lookupToken, () => this.composer.getValue(), current, () => {
       this.composeStatus = 'Loading paths…'; this.draw();
     });
     void this.composePathSource.complete({ recipientId: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }, pathLookupInput(lookup.span.query)).then(completion => {
-      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+      this.composeController.settle(lookupToken);
       if (!current()) return;
       // organization.paths already filters/ranks before its bounded limit;
       // preserve that server order rather than reranking a truncated subset.
@@ -2023,7 +2022,7 @@ export class UI {
       this.refreshComposeCompletion();
       this.composeShift = true; this.draw();
     }).catch(error => {
-      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
+      this.composeController.settle(lookupToken);
       if (!current()) return;
       this.composeCandidates = [];
       this.composeStatus = error instanceof ApiError && error.code === 'INVALID_PATH' && suppressInvalidPathForProse(lookup.span.query) ? undefined : (error as Error).message;
@@ -2037,7 +2036,7 @@ export class UI {
     const span = this.composeSpan, item = this.composeCandidates[this.composeSelection];
     if (!span || !item || !this.session.pathCompletion || this.currentMentionRecipient() !== this.composeRecipient) return;
     const value = this.composer.getValue(), recipient = this.composeRecipient, context = this.composeResultContext;
-    if (!recipient || !context || value !== this.composeResultDraft || context.recipient !== recipient || context.sourceId !== this.composePathSource.id || this.session.store.agents.get(recipient)?.settings.cwd !== context.cwd) {
+    if (!recipient || !context || value !== this.composeResultDraft || !this.composeController.isCurrent({ request: this.composeRequest, draft: this.composeResultDraft }, value) || context.recipient !== recipient || context.sourceId !== this.composePathSource.id || this.session.store.agents.get(recipient)?.settings.cwd !== context.cwd) {
       this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined;
       this.refreshComposeCompletion(); return;
     }
