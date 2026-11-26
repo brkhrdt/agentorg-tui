@@ -35,6 +35,11 @@ describe('compose completion spans', () => {
     expect(composeSpan('inspect ./space dir/file', span)).toEqual({ kind: 'path', start: 8, query: './space dir/file' });
     expect(composeSpan('inspect .', span)).toBeUndefined();
   });
+  test('an unescaped space ends an active path token while an escaped space stays in it', () => {
+    const active = composeSpan('./folder')!;
+    expect(composeSpan('./folder next', active)).toBeUndefined();
+    expect(composeSpan('./folder\\ next', active)).toEqual({ kind: 'path', start: 0, query: './folder\\ next' });
+  });
   test('fuzzy matching ranks contiguous case-insensitive candidates before ties', () => {
     expect(matchComposeCandidates([{ name: 'foo-bar' }, { name: 'fbar' }, { name: 'food' }], './fb').map(x => x.name)).toEqual(['fbar', 'foo-bar']);
   });
