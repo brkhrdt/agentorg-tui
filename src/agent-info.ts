@@ -18,6 +18,20 @@ const known = new Set<string>(sections.flatMap(([, fields]) => fields.map(([key]
 const jsonText = (value: unknown, indent?: number): string => JSON.stringify(value, null, indent)
   .replace(/[\x7f-\x9f]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const keyLabel = (key: string): string => /^[\w.:/-]+$/.test(key) ? key : jsonText(key);
+/** Stable, unambiguous paths: JSON Pointer escaping for arbitrary plugin keys. */
+export const agentInfoPath = (parts: readonly string[]): string => parts.map(part => `/${part.replace(/~/g, '~0').split('/').join('~1')}`).join('');
+export const agentInfoFields = (agent: Agent): { path: string; label: string }[] => {
+  const result: { path: string; label: string }[] = [];
+  const visit = (value: unknown, parts: string[]): void => {
+    if (value !== null && typeof value === 'object') {
+      const entries = Array.isArray(value) ? value.map((item, index) => [String(index), item] as const) : Object.entries(value);
+      if (!entries.length) result.push({ path: agentInfoPath(parts), label: parts.join('.') || 'Agent' });
+      else for (const [key, child] of entries) visit(child, [...parts, key]);
+    } else result.push({ path: agentInfoPath(parts), label: parts.join('.') });
+  };
+  for (const [key, value] of Object.entries(agent)) visit(value, [key]);
+  return result;
+};
 function valueLines(value: unknown, indent: number, label: string): string[] {
   const prefix = ' '.repeat(indent) + label;
   if (value !== null && typeof value === 'object') {
@@ -34,7 +48,7 @@ function valueLines(value: unknown, indent: number, label: string): string[] {
 }
 
 /** Complete public agent record from the snapshot, including unknown fields. */
-export function renderAgentInfo(agent: Agent, raw = false): string {
+export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: readonly string[], showAll = false): string {
   if (raw) return jsonText(agent, 2);
   const lines: string[] = [];
   for (const [heading, fields] of sections) {
