@@ -24,16 +24,21 @@ describe('compose completion spans', () => {
     expect(fresh).toEqual({ kind: 'path', start: 11, query: './' });
     expect(composeSpan(updated, initial)).toEqual(fresh);
     expect(composeSpan('./notafile ./src', initial)).toEqual({ kind: 'path', start: 11, query: './src' });
-    expect(composeSpan('./notafile ordinary text', initial)).toEqual({ kind: 'path', start: 0, query: './notafile ordinary text' });
-    expect(composeSpan('./notafile x./src', initial)).toEqual({ kind: 'path', start: 0, query: './notafile x./src' });
+    expect(composeSpan('./notafile ordinary text', initial)).toBeUndefined();
+    expect(composeSpan('./notafile x./src', initial)).toBeUndefined();
     expect(composeSpan('embedded x./src')).toBeUndefined();
   });
-  test('keeps spaces and Unicode in the active path and preserves prompt prefix on replacement', () => {
-    const span = composeSpan('inspect ./space dir/你好')!;
-    expect(span).toEqual({ kind: 'path', start: 8, query: './space dir/你好' });
-    expect(replaceComposeSpan('inspect ./space dir/你好', span, './space dir/file name ')).toBe('inspect ./space dir/file name ');
-    expect(composeSpan('inspect ./space dir/file', span)).toEqual({ kind: 'path', start: 8, query: './space dir/file' });
+  test('escaped spaces stay in the active path, decode for lookup, and preserve prompt prefix on replacement', () => {
+    const draft = 'inspect ./space\\ dir/你好';
+    const span = composeSpan(draft)!;
+    expect(span).toEqual({ kind: 'path', start: 8, query: './space\\ dir/你好' });
+    expect(replaceComposeSpan(draft, span, './space dir/file name ')).toBe('inspect ./space dir/file name ');
+    expect(composeSpan('inspect ./space\\ dir/file', span)).toEqual({ kind: 'path', start: 8, query: './space\\ dir/file' });
     expect(composeSpan('inspect .', span)).toBeUndefined();
+  });
+  test('path lookup decodes escaped spaces', async () => {
+    const { pathLookupInput } = await import('../src/compose-completion.js');
+    expect(pathLookupInput('./my\\ folder')).toBe('./my folder');
   });
   test('an unescaped space ends an active path token while an escaped space stays in it', () => {
     const active = composeSpan('./folder')!;

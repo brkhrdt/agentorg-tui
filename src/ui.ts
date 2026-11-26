@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { composeSpan, composeWindow, replaceComposeSpan, type ComposeSpan } from './compose-completion.js';
+import { composeSpan, composeWindow, pathLookupInput, replaceComposeSpan, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -1988,7 +1988,7 @@ export class UI {
       this.session.store.agents.get(lookup.recipient)?.settings.cwd === lookup.cwd && this.session.status.startsWith('connected');
     if (!current()) return;
     this.composeInFlight = true;
-    void this.composePathSource.complete({ recipientId: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }, lookup.span.query).then(completion => {
+    void this.composePathSource.complete({ recipientId: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }, pathLookupInput(lookup.span.query)).then(completion => {
       if (!current()) return;
       // organization.paths already filters/ranks before its bounded limit;
       // preserve that server order rather than reranking a truncated subset.
