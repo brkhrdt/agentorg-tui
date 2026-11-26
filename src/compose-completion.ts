@@ -17,6 +17,10 @@ export function decodePathQuery(query: string): string {
   return query.replace(/\\([ \t])/gu, '$1');
 }
 
+export function escapePathInsertion(value: string): string {
+  return value.replace(/([ \t])/gu, '\\$1');
+}
+
 /** Completion is deliberately end-of-draft only, matching Blessed's composer behavior. */
 export function composeSpan(value: string, active?: ComposeSpan): ComposeSpan | undefined {
   const match = [...value.matchAll(/(?:^|\s)(\.\/)/gu)].at(-1);

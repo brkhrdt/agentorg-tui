@@ -3,7 +3,7 @@ import stringWidth from 'string-width';
 import { PromptInput } from './prompt-input.js';
 import { ComposeKeyInput, type ComposeSubmitMode } from './compose-keys.js';
 import { matchMentionChoices, mentionChoices, mentionQuery, mentionRedrawRequired, mentionWindow, replaceMentionQuery, type MentionChoice } from './mention-completion.js';
-import { composeSpan, composeWindow, pathLookupInput, replaceComposeSpan, type ComposeSpan } from './compose-completion.js';
+import { composeSpan, composeWindow, escapePathInsertion, pathLookupInput, replaceComposeSpan, type ComposeSpan } from './compose-completion.js';
 import { acceptCommand, commandSpan, commandsForSpan, matchCommands, validCommandList, type CommandChoice, type CommandSpan } from './command-completion.js';
 import { HostPathCompletionSource, type PathCompletionSource } from './path-completion-source.js';
 import { ApiError, type Agent, type Skill, type SkillStates, type SkillState, type ServerSettingsField, type ServerSettingsGroup, type ContainerProfile, type SettingsChoice, type ServerEvent, type EventRendering } from './protocol.js';
@@ -137,6 +137,7 @@ export class UI {
   private composeRequest = 0;
   private composeLookupKey?: string;
   private composeTimer?: ReturnType<typeof setTimeout>;
+  private composeLoadingTimer?: ReturnType<typeof setTimeout>;
   private composeInFlight = false;
   private composeQueued?: { request: number; draft: string; recipient: string; cwd: string; sourceId: string; span: ComposeSpan };
   private composeDismissed?: string;
@@ -1972,7 +1973,7 @@ export class UI {
     if (lookupKey === this.composeLookupKey) return;
     this.composeLookupKey = lookupKey;
     const request = ++this.composeRequest, draft = value;
-    this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeSelection = 0; this.composeStatus = 'Loading paths…';
+    this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeSelection = 0; this.composeStatus = undefined;
     if (this.composeTimer) clearTimeout(this.composeTimer);
     this.composeTimer = setTimeout(() => {
       this.composeTimer = undefined;
@@ -1988,7 +1989,13 @@ export class UI {
       this.session.store.agents.get(lookup.recipient)?.settings.cwd === lookup.cwd && this.session.status.startsWith('connected');
     if (!current()) return;
     this.composeInFlight = true;
+    if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer);
+    this.composeLoadingTimer = setTimeout(() => {
+      this.composeLoadingTimer = undefined;
+      if (current()) { this.composeStatus = 'Loading paths…'; this.draw(); }
+    }, 200);
     void this.composePathSource.complete({ recipientId: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }, pathLookupInput(lookup.span.query)).then(completion => {
+      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       if (!current()) return;
       // organization.paths already filters/ranks before its bounded limit;
       // preserve that server order rather than reranking a truncated subset.
@@ -2009,6 +2016,7 @@ export class UI {
       this.refreshComposeCompletion();
       this.composeShift = true; this.draw();
     }).catch(error => {
+      if (this.composeLoadingTimer) clearTimeout(this.composeLoadingTimer); this.composeLoadingTimer = undefined;
       if (!current()) return;
       this.composeCandidates = [];
       this.composeStatus = error instanceof ApiError && error.code === 'INVALID_PATH' && /\s/u.test(lookup.span.query) ? undefined : (error as Error).message;
@@ -2029,7 +2037,7 @@ export class UI {
     const basename = item.name;
     const slash = span.query.lastIndexOf('/');
     const typedPrefix = span.query === './~' ? './~/' : slash >= 0 ? span.query.slice(0, slash + 1) : '';
-    const insertion = typedPrefix + basename + (item.kind === 'directory' ? '/' : ' ');
+    const insertion = typedPrefix + escapePathInsertion(basename) + (item.kind === 'directory' ? '/' : ' ');
     const nextValue = replaceComposeSpan(value, span, insertion);
     if (nextValue === undefined) { this.refreshComposeCompletion(); return; }
     this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;

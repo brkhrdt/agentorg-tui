@@ -36,9 +36,11 @@ describe('compose completion spans', () => {
     expect(composeSpan('inspect ./space\\ dir/file', span)).toEqual({ kind: 'path', start: 8, query: './space\\ dir/file' });
     expect(composeSpan('inspect .', span)).toBeUndefined();
   });
-  test('path lookup decodes escaped spaces', async () => {
-    const { pathLookupInput } = await import('../src/compose-completion.js');
+  test('path lookup decodes escaped spaces and Tab insertion escapes candidate spaces', async () => {
+    const { escapePathInsertion, pathLookupInput } = await import('../src/compose-completion.js');
     expect(pathLookupInput('./my\\ folder')).toBe('./my folder');
+    const span = composeSpan('./my\\ fo')!;
+    expect(replaceComposeSpan('./my\\ fo', span, `./${escapePathInsertion('my folder.txt')} `)).toBe('./my\\ folder.txt ');
   });
   test('an unescaped space ends an active path token while an escaped space stays in it', () => {
     const active = composeSpan('./folder')!;
