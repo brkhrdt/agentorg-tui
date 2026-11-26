@@ -111,11 +111,13 @@ for (const view of ['chat', 'prompt'] as const) {
       tui.keys('oo'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(inputs).toEqual(['./f']);
       tui.keys('\\ b'); await waitFor(() => !!pendingSpace);
-      tui.keys(' ./'); await waitFor(() => tui.screen().includes('./foo\\ b ./'));
+      tui.keys(' prose'); await waitFor(() => tui.screen().includes('./foo\\ b prose'));
       respond(pendingSpace!.socket, pendingSpace!.id, { path: './foo b', isDirectory: false, entries: [{ name: 'foo bar.txt', path: '/recipient/foo bar.txt', kind: 'file' }] });
-      await tui.visible('ROOT.txt');
-      expect(inputs).toEqual(['./f', './foo b', './']);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(inputs).toEqual(['./f', './foo b']);
       expect(tui.screen()).not.toContain('foo bar.txt');
+      tui.keys('\t'); await new Promise(resolve => setTimeout(resolve, 30));
+      expect(tui.screen()).toContain('./foo\\ b prose');
     } finally { await tui.close(); await mock.close(); }
   });
 
@@ -171,6 +173,7 @@ for (const view of ['chat', 'prompt'] as const) {
       expect(requests.find(r => r.method === 'organization.paths')?.params).toEqual({ input: './fi', base: '/srv/agent cwd', kind: 'any', limit: 5 });
       tui.keys('\t'); await new Promise(resolve => setTimeout(resolve, 30));
       expect(tui.screen()).toContain('./file\\ name.txt');
+      expect(tui.screen()).not.toMatch(/file name\.txt\s+\[file\]/u);
       tui.keys('note'); await new Promise(resolve => setTimeout(resolve, 100));
       expect(requests.filter(r => r.method === 'organization.paths')).toHaveLength(1);
       tui.keys('\r'); await new Promise(resolve => setTimeout(resolve, 50));
@@ -271,7 +274,7 @@ for (const view of ['chat', 'prompt'] as const) {
       expect(inputs).toContain('./file name.txt');
       const screen = tui.screen();
       expect(screen).toContain('./file\\ name.txt');
-      expect(screen.match(/file name\.txt/g)).toHaveLength(1);
+      expect(screen.match(/file\\ name\.txt/g)).toHaveLength(1);
     } finally { await tui.close(); await mock.close(); }
   });
 
