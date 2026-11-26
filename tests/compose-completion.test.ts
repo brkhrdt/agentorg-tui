@@ -48,7 +48,7 @@ describe('compose completion spans', () => {
   });
   test('fast ./ok miss, later space invalidation, and late result/Tab state stay coherent', async () => {
     vi.useFakeTimers();
-    let request = 1, draft = './ok', status: string | undefined, candidates: string[] = [];
+    let request = 1, draft = './ok', status: string | undefined, candidates: { name: string }[] = [];
     const fastTimer = scheduleComposeLoading(() => composeLookupDraftIsCurrent(1, request, './ok', draft), () => { status = 'Loading paths'; });
     vi.advanceTimersByTime(50);
     status = 'No matching paths'; // The deferred ./ok lookup resolves empty quickly.
@@ -56,8 +56,8 @@ describe('compose completion spans', () => {
     vi.advanceTimersByTime(500);
     expect(status).toBe('No matching paths');
 
-    let resolveLate!: (value: string[]) => void;
-    const late = new Promise<string[]>(resolve => { resolveLate = resolve; });
+    let resolveLate!: (value: { name: string }[]) => void;
+    const late = new Promise<{ name: string }[]>(resolve => { resolveLate = resolve; });
     const lateDraft = './okay'; request = 2; draft = lateDraft; status = undefined;
     void late.then(result => {
       if (composeLookupDraftIsCurrent(2, request, lateDraft, draft)) { candidates = result; status = result.length ? undefined : 'No matching paths'; }
@@ -68,6 +68,11 @@ describe('compose completion spans', () => {
     resolveLate([{ name: 'okay.txt' }]); // A late success cannot reopen the picker.
     await Promise.resolve();
     expect(status).toBeUndefined(); expect(candidates).toEqual([]);
+    let errorStatus: string | undefined;
+    await Promise.reject(new Error('late failure')).catch(error => {
+      if (composeLookupDraftIsCurrent(2, request, lateDraft, draft)) errorStatus = String(error);
+    });
+    expect(errorStatus).toBeUndefined();
     expect(composeLookupDraftIsCurrent(2, request, lateDraft, draft)).toBe(false); // Same guard rejects late errors.
     expect(composeLookupDraftIsCurrent(3, request, draft, draft)).toBe(true);
     const span = composeSpan('./ok.txt')!;

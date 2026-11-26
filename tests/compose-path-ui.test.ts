@@ -51,10 +51,10 @@ for (const view of ['chat', 'prompt'] as const) {
       expect(inputs).toEqual(['./f']);
       tui.keys('oo'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(inputs).toEqual(['./f']);
-      tui.keys(' b'); await waitFor(() => inputs.includes('./foo b'));
+      tui.keys('\\ b'); await waitFor(() => inputs.includes('./foo b'));
       await new Promise(resolve => setTimeout(resolve, 100)); // Let the empty response settle; prose has no visible completion row.
-      expect(tui.screen()).toContain('./foo b');
-      expect(tui.screen()).not.toContain('No matching paths');
+      expect(tui.screen()).toContain('./foo\\ b');
+      expect(tui.screen()).toContain('No matching paths');
       tui.keys('ar'); await tui.visible('foo bar.txt');
       expect(inputs).toEqual(['./f', './foo b', './foo bar']);
     } finally { await tui.close(); await mock.close(); }
@@ -295,7 +295,7 @@ for (const view of ['chat', 'prompt'] as const) {
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
       tui.keys('./f'); await tui.visible('foo'); await new Promise(resolve => setTimeout(resolve, 100));
       tui.keys('oo'); await new Promise(resolve => setTimeout(resolve, 60));
-      tui.keys(' bar'); await new Promise(resolve => setTimeout(resolve, 150));
+      tui.keys('\\ bar'); await new Promise(resolve => setTimeout(resolve, 150));
       expect(inputs).toContain('./foo bar'); expect(tui.screen()).toContain('foo bar.txt');
       tui.keys('\x03'); await new Promise(resolve => setTimeout(resolve, 50));
       tui.keys('./f'); await tui.visible('foo'); await new Promise(resolve => setTimeout(resolve, 100));
@@ -322,7 +322,7 @@ for (const view of ['chat', 'prompt'] as const) {
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
       tui.keys('./su'); await tui.visible('sub dir'); await new Promise(resolve => setTimeout(resolve, 100));
-      tui.keys('b dir'); await new Promise(resolve => setTimeout(resolve, 80));
+      tui.keys('b\\ dir'); await new Promise(resolve => setTimeout(resolve, 80));
       expect(tui.screen()).not.toContain('No matching paths');
       const priorCount = paths.length;
       tui.keys('/'); await tui.visible('child'); await new Promise(resolve => setTimeout(resolve, 100));
