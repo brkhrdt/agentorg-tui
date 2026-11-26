@@ -170,11 +170,11 @@ for (const view of ['chat', 'prompt'] as const) {
       await new Promise(resolve => setTimeout(resolve, 100));
       expect(requests.find(r => r.method === 'organization.paths')?.params).toEqual({ input: './fi', base: '/srv/agent cwd', kind: 'any', limit: 5 });
       tui.keys('\t'); await new Promise(resolve => setTimeout(resolve, 30));
-      expect(tui.screen()).toContain('./file name.txt');
+      expect(tui.screen()).toContain('./file\\ name.txt');
       tui.keys('note'); await new Promise(resolve => setTimeout(resolve, 100));
       expect(requests.filter(r => r.method === 'organization.paths')).toHaveLength(1);
       tui.keys('\r'); await new Promise(resolve => setTimeout(resolve, 50));
-      expect(prompts[0]?.text).toBe('./file name.txt note');
+      expect(prompts[0]?.text).toBe('./file\\ name.txt note');
     } finally { await tui.close(); await mock.close(); }
   });
 
@@ -201,7 +201,7 @@ for (const view of ['chat', 'prompt'] as const) {
       const count = paths.length;
       tui.keys(' note'); await new Promise(resolve => setTimeout(resolve, 100));
       expect(paths).toHaveLength(count);
-      expect(tui.screen()).toContain('./file name.txt note');
+      expect(tui.screen()).toContain('./file\\ name.txt note');
     } finally { await tui.close(); await mock.close(); }
   });
 
@@ -222,12 +222,12 @@ for (const view of ['chat', 'prompt'] as const) {
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
       tui.keys('./read'); await tui.visible('README.md'); await new Promise(resolve => setTimeout(resolve, 100));
       tui.keys(' suppose I am writing prose'); await new Promise(resolve => setTimeout(resolve, 150));
-      expect(inputs).toContain('./read suppose I am writing prose');
+      expect(inputs).toEqual(['./read']);
       expect(tui.screen()).toContain('./read suppose I am writing prose');
       expect(tui.screen()).not.toContain('No matching paths');
       const count = inputs.length;
       tui.keys(' now'); await new Promise(resolve => setTimeout(resolve, 120));
-      expect(inputs.length).toBeGreaterThan(count);
+      expect(inputs).toHaveLength(count);
       expect(tui.screen()).not.toContain('No matching paths');
     } finally { await tui.close(); await mock.close(); }
   });
@@ -248,7 +248,7 @@ for (const view of ['chat', 'prompt'] as const) {
       await tui.visible('Root');
       if (view === 'chat') { tui.keys('c'); await tui.visible('Chat · Root'); }
       else { tui.keys('\r'); await tui.visible('Interrupting prompt · Root'); }
-      tui.keys('./my f'); await new Promise(resolve => setTimeout(resolve, 150));
+      tui.keys('./my\\ f'); await new Promise(resolve => setTimeout(resolve, 150));
       expect(tui.screen()).not.toContain('No matching paths');
       tui.keys('older'); await tui.visible('child.txt'); await new Promise(resolve => setTimeout(resolve, 120));
       expect(inputs).toContain('./my folder');
@@ -399,7 +399,7 @@ for (const view of ['chat', 'prompt'] as const) {
       else { tui.keys('\r'); await tui.visible('Prompt · Root'); }
       tui.keys('./sub'); await tui.visible('sub dir'); tui.keys('\t'); await tui.visible('child');
       await new Promise(resolve => setTimeout(resolve, 120));
-      expect(tui.screen()).toContain('./sub dir/');
+      expect(tui.screen()).toContain('./sub\\ dir/');
       expect(paths.map(p => p.input)).toEqual(['./sub', './sub dir/']);
       expect(paths.every(p => p.base === '/recipient' && p.kind === 'any' && !p.create)).toBe(true);
     } finally { await tui.close(); await mock.close(); }
@@ -407,15 +407,14 @@ for (const view of ['chat', 'prompt'] as const) {
 }
 
 for (const view of ['chat', 'prompt'] as const) {
-  test(`${view} prose after a mention and explicit path trigger preserves draft and submission when lookup rejects INVALID_PATH`, async () => {
+  test(`${view} unescaped prose after a path marker preserves draft without lookup`, async () => {
   const pathInputs: string[] = [];
   const prompts: any[] = [];
-  let pendingPath: { socket: import('node:net').Socket; id: string } | undefined;
   const draft = "ok i mean update @feat-agent-capabilities's master/main so that it is the same as ./git, then have the subagent merge its changes into master/main";
   const mock = await mockServer((socket, request) => {
     if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root', null, { name: 'Root', settings: { harness: 'pi', cwd: '/recipient' } }), agent('feat-agent-capabilities', 'root', { name: 'feat-agent-capabilities' })], operations: [], capabilities: { pathCompletion: true } });
     else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false, hasMore: false });
-    else if (request.method === 'organization.paths') { pathInputs.push(request.params.input); pendingPath = { socket, id: request.id }; }
+    else if (request.method === 'organization.paths') pathInputs.push(request.params.input);
     else if (request.method === 'agent.prompt') { prompts.push(request.params); respond(socket, request.id, operation('completed')); }
   });
   const tui = terminalClient(mock.path, mock.directory, { cols: 120, rows: 30 });
@@ -431,10 +430,9 @@ for (const view of ['chat', 'prompt'] as const) {
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(pathInputs).toEqual([]);
     tui.keys('./git, then have the subagent merge its changes into master/main');
-    await waitFor(() => !!pendingPath);
-    expect(pathInputs).toEqual(['./git, then have the subagent merge its changes into master/main']);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(pathInputs).toEqual([]);
     expect(tui.screen().replace(/\s+/gu, ' ')).toContain(draft);
-    send(pendingPath!.socket, { kind: 'response', id: pendingPath!.id, ok: false, error: { code: 'INVALID_PATH', message: 'Invalid path' } });
     await new Promise(resolve => setTimeout(resolve, 100));
     const invalidPathVisible = tui.screen().includes('INVALID_PATH: Invalid path');
     expect(tui.screen().replace(/\s+/gu, ' ')).toContain(draft);
@@ -458,7 +456,7 @@ test('whitespace path completion keeps non-INVALID_PATH errors visible', async (
   const tui = terminalClient(mock.path, mock.directory, { cols: 120, rows: 30 });
   try {
     await tui.visible('Root'); tui.keys('c'); await tui.visible('Chat · Root');
-    tui.keys('./git, then prose');
+    tui.keys('./git,\\ then\\ prose');
     await waitFor(() => pathInputs.length > 0);
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(pathInputs).toEqual(['./git, then prose']);
