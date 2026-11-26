@@ -1,0 +1,59 @@
+import { PassThrough } from 'node:stream';
+import blessed from 'blessed';
+import { afterEach, expect, test, vi } from 'vitest';
+import { UI } from '../src/ui.js';
+import { ComposeCompletionController, composeWindow } from '../src/compose-completion.js';
+
+// Invoke the real refresh state transition, then capture each candidate panel frame with real Blessed widgets.
+test('path refinement paints the retained selected candidate throughout the debounce', async () => {
+  vi.useFakeTimers();
+  const input = new PassThrough(), output = new PassThrough();
+  const screen = blessed.screen({ input, output, terminal: 'xterm-256color', smartCSR: false, fullUnicode: true, warnings: false });
+  screen.program.cols = 80; screen.program.rows = 24;
+  const panel = blessed.list({ parent: screen, bottom: 4, height: 4, width: 80, keys: false, tags: false, style: { selected: { bg: 'blue', fg: 'white', bold: true } } });
+  const frames: Array<{ rows: string[]; selected: number; selectedText?: string; selectedStyle?: { bg: unknown; fg: unknown; bold: unknown } }> = [];
+  let resolveLookup!: (result: { entries: Array<{ name: string; path: string; kind: 'file' }>; isDirectory: boolean }) => void;
+  const pending = new Promise<{ entries: Array<{ name: string; path: string; kind: 'file' }>; isDirectory: boolean }>(resolve => { resolveLookup = resolve; });
+  const ui = Object.create(UI.prototype) as any;
+  Object.assign(ui, {
+    view: 'chat', closing: false, composeSpan: { kind: 'path', start: 0, query: './f' },
+    composeCandidates: [{ name: 'foobar.txt', path: '/root/foobar.txt', kind: 'file' }, { name: 'food.txt', path: '/root/food.txt', kind: 'file' }],
+    composeSelection: 1, composeCandidateSnapshot: undefined, composeResultDraft: undefined, composeResultContext: undefined,
+    composeStatus: undefined, composeDismissed: undefined, composeAcceptedFile: undefined, composeLookupKey: 'previous-key',
+    composeRecipient: 'root', composeRequest: 1, composeTimer: undefined, composeQueued: undefined, composeInFlight: false,
+    composeController: new ComposeCompletionController(), composePathSource: { id: 'source', complete: () => pending },
+    session: { pathCompletion: true, status: 'connected', store: { agents: new Map([['root', { settings: { cwd: '/root' } }]]) } },
+    composer: { getValue: () => './foo' }, currentMentionRecipient: () => 'root', mentionOpen: false,
+    mentionPanel: { hide() {} },
+    drawFrames: frames,
+    draw() {
+      const window = composeWindow(this.composeCandidates, this.composeSelection);
+      const rows = window.items.map((item: { name: string; kind: string }, index: number) => `${window.start + index === this.composeSelection ? '›' : ' '} ${item.name}${item.kind === 'directory' ? '/' : '  [file]'}`);
+      panel.setItems(rows.length ? rows : [this.composeStatus ?? 'No matching paths']);
+      panel.select(rows.length ? this.composeSelection - window.start : 0);
+      screen.render();
+      const selected = panel.selected;
+      const cell = panel.items[selected];
+      frames.push({ rows, selected, selectedText: rows[selected], selectedStyle: cell && {
+        bg: cell.style.bg(cell), fg: cell.style.fg(cell), bold: cell.style.bold(cell),
+      } });
+    },
+  });
+  try {
+    // Initial state represents the last committed result with a selected row.
+    ui.draw();
+    expect(frames.at(-1)).toMatchObject({ selectedText: '› food.txt  [file]', selectedStyle: { bg: 'blue', fg: 'white', bold: true } });
+    ui.refreshComposeCompletion();
+    // The composer redraws immediately after refresh, before the 75ms lookup debounce fires.
+    ui.draw();
+    const refinedFrame = frames.at(-1);
+    expect(refinedFrame?.rows).toEqual(['› foobar.txt  [file]', '  food.txt  [file]']);
+    expect(refinedFrame?.selectedText).toBe('› food.txt  [file]');
+    expect(refinedFrame?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
+    await vi.advanceTimersByTimeAsync(75);
+    expect(ui.composeInFlight).toBe(true);
+  } finally {
+    resolveLookup({ entries: [], isDirectory: false });
+    screen.destroy(); input.destroy(); output.destroy(); vi.useRealTimers();
+  }
+});
