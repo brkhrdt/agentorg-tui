@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import xterm from '@xterm/headless';
@@ -6,6 +6,8 @@ import type { ContainerProfile } from '../src/protocol.js';
 import { AgentEditor } from '../src/agent-editor.js';
 import { Session } from '../src/session.js';
 import { UI } from '../src/ui.js';
+import { ServerSettingsEditor } from '../src/server-settings-editor.js';
+import { StructuredEditor } from '../src/structured-editor.js';
 import { agent, mockServer, operation, respond, waitFor } from './helpers.js';
 
 test('Podman agent editor selects containers instead of exposing a separate image field', () => {
@@ -227,22 +229,73 @@ test('new root drafts select Default, while child drafts inherit without fetchin
   for (const key of ['image', 'runtime', 'profile', 'configGrants']) expect(podman).not.toHaveProperty(key);
 });
 
-test('profile volume grant lists show resolved scoped paths and cannot open the global editor', () => {
+test('profile volume grant lists show staged/reset paths and cannot open the global editor', () => {
+  const mapField = { key: 'volumeDestinations', label: 'Profile volume destinations', editor: 'object-map' };
+  const group: any = { namespace: 'podman', title: 'Draft', version: 7, revision: 2,
+    fields: [{ key: 'readOnlyVolumes', label: 'RO volumes', editor: 'list', choicesEndpoint: 'podman.choices.volumes.ro' }, mapField],
+    defaults: { readOnlyVolumes: [], volumeDestinations: {} }, values: { readOnlyVolumes: ['pi'], volumeDestinations: { pi: '/home/saved/.pi' } },
+    effective: {}, overridden: [], restartRequired: [] };
+  const editor = new ServerSettingsEditor(group);
   const ui = Object.create(UI.prototype) as any;
   Object.assign(ui, {
     structuredServer: true, recordEditing: true, serverField: { key: 'readOnlyVolumes', choicesEndpoint: 'podman.choices.volumes.ro' },
     structured: { entries: () => [{ value: 'pi' }] }, menuIndex: 0, session: { podmanVolumesEnabled: true },
-    records: { parent: { group: { effective: { volumes: {}, volumeRegistrations: { pi: { destination: '/home/legacy/.pi' } } } } } },
-    serverEditor: { group: { values: { volumeDestinations: { pi: '/home/profile/.pi' } } } },
+    records: { field: { key: 'containers' }, parent: { group: { effective: { volumes: {}, volumeRegistrations: { pi: { destination: '/home/legacy/.pi' } } } } } },
+    serverEditor: editor,
   });
   expect(ui.volumeEditAvailable()).toBe(false);
-  expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/profile/.pi · profile override');
-  ui.serverEditor.group.values.volumeDestinations = {};
+  expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/saved/.pi · profile override');
+  editor.stage(mapField, JSON.stringify({ pi: '/home/staged/.pi' }));
+  expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/staged/.pi · profile override');
+  editor.reset(mapField);
   expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/legacy/.pi · fallback');
   ui.records.parent.group.effective.volumes = { pi: { destination: '/home/operator/.pi' } };
   expect(ui.profileVolumeDestination('pi')).toBe('pi → /home/operator/.pi · operator locked');
   ui.serverField.choicesEndpoint = 'podman.choices.volumes.defaults.ro';
   expect(ui.volumeEditAvailable()).toBe(true);
+});
+
+test('profile draft resolves missing legacy volume locally without global registration side effects', () => {
+  const mapField = { key: 'volumeDestinations', label: 'Profile volume destinations', editor: 'object-map' };
+  const fields: any[] = [
+    { key: 'readOnlyVolumes', label: 'RO volumes', editor: 'list', choicesEndpoint: 'podman.choices.volumes.ro' }, mapField,
+  ];
+  const makeUi = (destinations: Record<string, string> = {}) => {
+    const editor = new ServerSettingsEditor({ namespace: 'podman', title: 'Draft', version: 7, revision: 1, fields,
+      defaults: { readOnlyVolumes: [], volumeDestinations: {} }, values: { readOnlyVolumes: [], volumeDestinations: destinations },
+      effective: {}, overridden: [], restartRequired: [] } as any);
+    const grantEditor = new StructuredEditor({ editor: 'list', label: 'RO volumes' }, '[]');
+    const choose = vi.fn((value: string) => grantEditor.put(undefined, '', value));
+    const ui = Object.create(UI.prototype) as any;
+    Object.assign(ui, { view: 'settings-options', recordEditing: true, records: { field: { key: 'containers' } },
+      serverField: fields[0], serverEditor: editor, choiceActions: { choose, back: vi.fn() },
+      editorInput: { setValue: vi.fn(), readInput: vi.fn() }, notice: { setContent: vi.fn() }, screen: { width: 100, render: vi.fn() },
+      closing: false, setView(view: string) { this.view = view; }, returnStructured() { this.setView('structured'); }, });
+    return { ui, editor, choose, grantEditor };
+  };
+  const choice: any = { value: 'pi', label: 'pi → (choose container destination)', setup: { endpoint: 'podman.volume.configure', params: { name: 'pi' }, inputKey: 'destination' } };
+  const cancelled = makeUi();
+  cancelled.ui.chooseSettingsChoice(choice);
+  expect(cancelled.ui.view).toBe('volume-destination');
+  expect(cancelled.ui.pendingChoiceSetup).toBeUndefined();
+  cancelled.ui.cancelProfileVolume();
+  expect(cancelled.ui.view).toBe('structured');
+  expect(cancelled.choose).not.toHaveBeenCalled();
+  expect(cancelled.editor.valuesObject()).toMatchObject({ readOnlyVolumes: [], volumeDestinations: {} });
+
+  const staged = makeUi();
+  staged.ui.chooseSettingsChoice(choice);
+  staged.ui.pendingProfileVolume.apply('/home/profile/.pi');
+  staged.editor.stage(fields[0]!, staged.grantEditor.serialize());
+  expect(staged.editor.valuesObject()).toMatchObject({ readOnlyVolumes: ['pi'], volumeDestinations: { pi: '/home/profile/.pi' } });
+  expect(staged.choose).toHaveBeenCalledWith('pi');
+
+  const existing = makeUi({ pi: '/home/staged/.pi' });
+  existing.ui.chooseSettingsChoice(choice);
+  expect(existing.ui.pendingProfileVolume).toBeUndefined();
+  existing.editor.stage(fields[0]!, existing.grantEditor.serialize());
+  expect(existing.choose).toHaveBeenCalledWith('pi');
+  expect(existing.editor.valuesObject()).toMatchObject({ readOnlyVolumes: ['pi'], volumeDestinations: { pi: '/home/staged/.pi' } });
 });
 
 test('Podman scopes use discovered client-only endpoint once and surface partial failures', async () => {
