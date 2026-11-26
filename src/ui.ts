@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoFields, defaultAgentInfoFields, renderAgentInfo } from './agent-info.js';
+import { agentInfoCatalog, agentInfoRuleState, defaultAgentInfoFields, renderAgentInfo, type AgentInfoCatalogNode } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -223,6 +223,11 @@ export class UI {
   private infoShowAll = false;
   private infoDraft: string[] = [];
   private infoPickerIndices: number[] = [];
+  private infoPickerNodes: AgentInfoCatalogNode[] = [];
+  private infoPickerReturn: 'agent-info' | 'view' = 'agent-info';
+  private infoPickerSelectedPath = '';
+  private infoPickerRendered = false;
+  private infoPickerRenderedRows: string[] = [];
   private lastInfo = '';
   private pendingAction?: { method: LifecycleMethod; agentId: string; label: string };
   private skillPicker?: { editor: AgentEditor; states: SkillStates; choices: SkillChoice[]; returnIndex: number; filter: string };
@@ -649,11 +654,12 @@ export class UI {
     else if (this.view === 'view') {
       const offset = this.session.serverSettingsCapability ? 1 : 0;
       if (offset && this.menuIndex === 0) void this.openServerSettings();
-      else if (this.menuIndex === offset) this.setView('colors');
-      else if (this.menuIndex === offset + 1) this.setView('table-fields');
-      else if (this.menuIndex === offset + 2) this.setView('levels');
-      else if (this.menuIndex === offset + 3) this.toggleCompactToolCalls();
-      else if (this.menuIndex === offset + 4) this.setView('history-settings');
+      else if (this.menuIndex === offset) this.openAgentInfoFields('view');
+      else if (this.menuIndex === offset + 1) this.setView('colors');
+      else if (this.menuIndex === offset + 2) this.setView('table-fields');
+      else if (this.menuIndex === offset + 3) this.setView('levels');
+      else if (this.menuIndex === offset + 4) this.toggleCompactToolCalls();
+      else if (this.menuIndex === offset + 5) this.setView('history-settings');
     } else if (this.view === 'settings-options') {
       const choice = this.genericChoices[this.menuIndex];
       try {
@@ -777,7 +783,7 @@ export class UI {
     if (this.view === 'agent-info') return [
       action('j', this.infoRaw ? 'Readable agent info' : 'Full agent JSON', () => { this.infoRaw = !this.infoRaw; this.draw(); this.details.setScroll(0); this.screen.render(); }),
       action('a', this.infoShowAll ? 'Hide temporarily shown fields' : 'Show all fields temporarily', () => { this.infoShowAll = !this.infoShowAll; this.draw(); }),
-      action('f', 'Choose visible fields', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? (target ? defaultAgentInfoFields(target) : []))]; this.menuIndex = 1; this.setView('agent-info-fields'); this.draw(); }),
+      action('f', 'Choose visible fields', () => this.openAgentInfoFields('agent-info')),
       ...(['pageup', 'pagedown', 'home', 'end', 'C-home', 'C-end'] as const).map(key => action(key,
         key.endsWith('home') ? 'Top' : key.endsWith('end') ? 'Bottom' : key === 'pageup' ? 'Previous page' : 'Next page', () => this.scrollAgentInfo(key))),
       action('escape', `Back to ${this.infoReturn.view === 'tree' ? 'tree' : 'agent actions'}`, () => {
@@ -786,9 +792,11 @@ export class UI {
       }),
     ];
     if (this.view === 'agent-info-fields') return [
-      action('space', 'Toggle selected field', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); const field = target ? agentInfoFields(target)[this.infoPickerIndices.indexOf(this.menuIndex)]?.path : undefined; if (field) this.infoDraft = this.infoDraft.includes(field) ? this.infoDraft.filter(item => item !== field) : [...this.infoDraft, field]; this.draw(); }),
-      action('s', 'Save visibility choices', () => { this.settings.agentInfoVisibleFields = [...this.infoDraft]; this.saveSettings(); this.setView('agent-info'); this.draw(); }),
-      action('escape', 'Cancel field picker', () => { this.setView('agent-info'); this.draw(); }),
+      action('up', 'Previous Agent Info visibility option', () => this.moveInfoPicker(-1)),
+      action('down', 'Next Agent Info visibility option', () => this.moveInfoPicker(1)),
+      action('space', 'Toggle selected field / subtree', () => this.toggleInfoPicker()),
+      action('s', 'Save visibility choices', () => { this.settings.agentInfoVisibleFields = [...this.infoDraft]; this.saveSettings(); this.setView(this.infoPickerReturn); this.draw(); }),
+      action('escape', 'Cancel field picker', () => { this.setView(this.infoPickerReturn); this.draw(); }),
     ];
     if (this.view === 'structured') return [
       action('a', 'Add entry', () => this.openEntry(true)), action('e', 'Edit selected entry', () => this.openEntry(false)), action('enter', 'Edit selected entry', choose),
@@ -813,9 +821,10 @@ export class UI {
         ] : []),
       action('/', 'Jump to agent', () => this.openAgentSearch()), action('a', 'Agent actions', () => this.openActions()), action('v', 'Settings (server / client)', () => this.setView('view')),
       action('l', 'Event visibility / rendering levels', () => this.setView('levels')),
+      action('f', 'Agent Info visibility (CLIENT ONLY)', () => this.openAgentInfoFields('view')),
       action('q', 'Quit client', () => this.close()), back,
     ];
-    if (this.view === 'view') return [action('enter', 'Choose selected setting', choose), ...(this.session.serverSettingsCapability ? [action('s', 'Server organization / plugin settings', () => { void this.openServerSettings(); })] : []), action('t', 'TUI colors (CLIENT ONLY)', () => this.setView('colors')), action('b', 'Table fields / order', () => this.setView('table-fields')), action('l', 'Event visibility / rendering levels (CLIENT ONLY)', () => this.setView('levels')), action('c', 'Toggle compact tool and steering phases', () => this.toggleCompactToolCalls()), action('h', 'History cache (CLIENT ONLY)', () => this.setView('history-settings')), back];
+    if (this.view === 'view') return [action('enter', 'Choose selected setting', choose), ...(this.session.serverSettingsCapability ? [action('s', 'Server organization / plugin settings', () => { void this.openServerSettings(); })] : []), action('f', 'Agent Info visibility (CLIENT ONLY)', () => this.openAgentInfoFields('view')), action('t', 'TUI colors (CLIENT ONLY)' , () => this.setView('colors')), action('b', 'Table fields / order', () => this.setView('table-fields')), action('l', 'Event visibility / rendering levels (CLIENT ONLY)', () => this.setView('levels')), action('c', 'Toggle compact tool and steering phases', () => this.toggleCompactToolCalls()), action('h', 'History cache (CLIENT ONLY)', () => this.setView('history-settings')), back];
     if (this.view === 'history-settings') return [action('enter', 'Edit selected history limit', choose), action('z', 'Restore history cache defaults', () => { this.settings.history = { ...DEFAULT_HISTORY }; this.session.configureHistory(this.settings.history); this.saveSettings(); this.draw(); }), back];
     if (this.view === 'colors') return [action('space', 'Cycle selected color', cycle), action('left', 'Previous color', () => this.changeColor(-1)), action('right', 'Next color', () => this.changeColor(1)), action('enter', 'Next color', () => this.changeColor(1)), action('z', 'Reset all colors', () => { this.settings.colors = { ...DEFAULT_COLORS }; this.saveSettings(); this.draw(); }), back];
     if (this.view === 'table-fields') return [
@@ -1200,6 +1209,39 @@ export class UI {
       { key: 'd', label: 'Remove agent and descendants (archive)', kind: 'lifecycle', method: 'agent.remove' },
     );
     this.setView('actions');
+  }
+  private moveInfoPicker(delta: number): void {
+    const current = this.infoPickerIndices.indexOf(this.menuIndex);
+    const next = Math.max(0, Math.min(this.infoPickerNodes.length - 1, current + delta));
+    this.infoPickerSelectedPath = this.infoPickerNodes[next]?.path ?? '';
+    this.menuIndex = this.infoPickerIndices[next] ?? 0;
+    this.menu.select(this.menuIndex); this.draw();
+  }
+  private toggleInfoPicker(): void {
+    const index = this.infoPickerIndices.indexOf(this.menuIndex);
+    const node = this.infoPickerNodes[index];
+    if (!node) return;
+    this.infoPickerSelectedPath = node.path;
+    const defaults: string[] = [];
+    const descendants = node.kind === 'group' ? this.infoPickerNodes.filter(candidate => candidate.path === node.path || candidate.path.startsWith(`${node.path}/`)) : [node];
+    const allVisible = descendants.length > 0 && descendants.every(candidate => agentInfoRuleState(candidate.path, this.infoDraft, defaults));
+    const rule = `${allVisible ? '-' : '+'}${node.path}${node.kind === 'group' ? '/**' : ''}`;
+    const retained = node.kind === 'group' ? this.infoDraft.filter(existing => {
+      const body = existing[0] === '+' || existing[0] === '-' ? existing.slice(1) : existing;
+      const base = body.endsWith('/**') ? body.slice(0, -3) : body;
+      return base !== node.path && !base.startsWith(`${node.path}/`);
+    }) : this.infoDraft;
+    this.infoDraft = [...retained, rule];
+    this.draw();
+  }
+  private openAgentInfoFields(returnView: 'agent-info' | 'view' = 'agent-info'): void {
+    this.infoPickerReturn = returnView;
+    this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? defaultAgentInfoFields().map(path => `+${path}`))];
+    this.infoPickerNodes = agentInfoCatalog(this.session.store.agents.values());
+    this.infoPickerRendered = false;
+    this.infoPickerSelectedPath = this.infoPickerNodes.find(node => node.path === '/name')?.path ?? this.infoPickerNodes[0]?.path ?? '';
+    this.menuIndex = 0;
+    this.setView('agent-info-fields'); this.draw();
   }
   private openAgentInfo(agent?: Agent): void {
     if (!agent) return;
@@ -2522,7 +2564,7 @@ export class UI {
       this.view === 'entry-type' ? `Edit ${structuredLabel} · value type` :
       this.view === 'entry-key' || this.view === 'entry-value' ? `Edit ${structuredLabel} · ${this.view === 'entry-key' ? 'name' : `value (${this.entry.type})`}` :
       this.view === 'keys' ? `Keys · ${this.keyContext?.view} · press a shown key` : this.view === 'chat' ? `Chat · ${agentHierarchy(agent, store.agents) || this.chatAgent}` :
-      this.view === 'agent-info-fields' ? `Choose Agent Info fields · ${agent?.name ?? this.infoAgentId} · visibility preferences` :
+      this.view === 'agent-info-fields' ? 'Agent Info visibility · all agents · CLIENT ONLY' :
       this.view === 'agent-info' ? `Agent info · ${agent?.name ?? this.infoAgentId} · ${this.infoRaw ? 'JSON' : 'read-only'}` :
       this.view === 'skill-details' ? `Registered skill repository · ${this.skillDetailsFocus?.name ?? 'unknown'}` :
       this.view === 'catalog-manager' ? 'Manage registered catalog skills · reversible retirement' :
@@ -2617,26 +2659,39 @@ export class UI {
       }
       this.footer.setContent(' ↑↓ scroll  PgUp/PgDn page  Home/End top/bottom  ? keys  Esc back to Skills');
     } else if (this.view === 'agent-info-fields') {
-      const fields = agent ? agentInfoFields(agent) : [];
+      const refreshedNodes = agentInfoCatalog(store.agents.values());
+      if (JSON.stringify(refreshedNodes) !== JSON.stringify(this.infoPickerNodes)) this.infoPickerNodes = refreshedNodes;
+      const nodes = this.infoPickerNodes;
       this.updating = true;
       const fieldRows: string[] = [];
       this.infoPickerIndices = [];
       let previousGroup = '';
-      for (const field of fields) {
-        const bits = field.label.split('.');
+      const defaults: string[] = [];
+      for (const node of nodes) {
+        const bits = node.path.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
         const extensionAt = bits.indexOf('extensions');
-        const group = extensionAt >= 0 && bits[extensionAt + 1] ? `EXTENSION · ${bits[extensionAt + 1]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : 'OVERVIEW') : 'AGENT';
+        const group = extensionAt >= 0 && bits[extensionAt + 1] ? `EXTENSION · ${bits[extensionAt + 1]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : bits[1] === 'extensions' ? 'EXTENSIONS' : 'OVERVIEW') : ['metadata','skills','volumes'].includes(bits[0] ?? '') ? `PLUGIN / ${bits[0]}` : 'AGENT';
         if (group !== previousGroup) { fieldRows.push(`── ${group} ──`); previousGroup = group; }
         this.infoPickerIndices.push(fieldRows.length);
-        const friendly = bits.slice(extensionAt >= 0 ? extensionAt + 2 : 1).join(' · ') || bits.at(-1)!;
-        fieldRows.push(`${this.infoDraft.includes(field.path) ? '☑' : '☐'} ${friendly.replace(/([a-z])([A-Z])/g, '$1 $2')}`);
+        const descendants = nodes.filter(candidate => candidate.path !== node.path && candidate.path.startsWith(`${node.path}/`));
+        const states = (node.kind === 'group' && descendants.length ? descendants : [node]).map(candidate => agentInfoRuleState(candidate.path, this.infoDraft, defaults));
+        const checked = states.length > 0 && states.every(Boolean) ? 'x' : states.some(Boolean) ? '~' : ' ';
+        const friendlyMap: Record<string, string> = { name: 'Name', id: 'Agent ID', parentId: 'Parent', state: 'Status', model: 'Model', harness: 'Harness', provider: 'Provider', cwd: 'Working directory', sessionId: 'Session ID', generation: 'Generation' };
+        const title = node.kind === 'group' ? `${bits.at(-1)} (all)` : friendlyMap[bits.at(-1) ?? ''] ?? bits.at(-1) ?? node.label;
+        fieldRows.push(`[${checked}] ${title}`);
       }
-      this.menu.setItems(fieldRows);
-      if (!this.infoPickerIndices.includes(this.menuIndex)) this.menuIndex = this.infoPickerIndices[0] ?? 0;
+      if (this.infoPickerRendered && this.infoPickerRenderedRows.length === fieldRows.length) {
+        for (let i = 0; i < fieldRows.length; i++) if (this.infoPickerRenderedRows[i] !== fieldRows[i]) this.menu.setItem(this.menu.getItem(i), fieldRows[i]!);
+      } else this.menu.setItems(fieldRows);
+      this.infoPickerRenderedRows = fieldRows;
+      this.infoPickerRendered = true;
+      const currentIndex = nodes.findIndex(node => node.path === this.infoPickerSelectedPath);
+      if (currentIndex < 0) this.infoPickerSelectedPath = nodes[0]?.path ?? '';
+      this.menuIndex = this.infoPickerIndices[currentIndex >= 0 ? currentIndex : 0] ?? 0;
       this.menu.select(this.menuIndex); this.updating = false;
-      this.footer.setContent(' ↑↓ select  Space toggle  s Save visibility  Esc Cancel');
+      this.footer.setContent(' ↑↓ select  Space toggle field / subtree  s Save  Esc Cancel · mixed = partial');
     } else if (this.view === 'agent-info') {
-      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? defaultAgentInfoFields(agent), this.infoShowAll, { heading: this.settings.color('eventHeading'), status: ['error','failed','stopped'].includes(String(agent.state).toLowerCase()) ? this.settings.color('toolFailure') : this.settings.color('toolSuccess') }) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
+      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? defaultAgentInfoFields(agent).map(path => `+${path}`), this.infoShowAll, { heading: this.settings.color('eventHeading'), status: ['error','failed','stopped'].includes(String(agent.state).toLowerCase()) ? this.settings.color('toolFailure') : this.settings.color('toolSuccess') }) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
       if (content !== this.lastInfo) {
         const scroll = this.details.getScroll();
         this.details.setContent(content); this.lastInfo = content;
@@ -2743,10 +2798,10 @@ export class UI {
       this.footer.setContent(this.view === 'server-group' ? (this.recordEditing ? ' ↑↓ field  Enter edit  z reset (draft)  S stage entry into collection  Esc discard entry · server Save still required' : ` ↑↓ field  Enter row / field  z reset default (draft)  S review save  r discard/reload${editor?.group.namespace === 'skills' && this.session.skillRepositoryRegistrationAvailable ? '  a add skill repository' : ''}  Esc back`) : this.view === 'server-confirm' ? ' Enter choose  y save server-wide  n / Esc keep draft · no automatic agent restarts' : ' ↑↓ select  Enter open  Esc back · not client-local preferences');
     } else if (this.view === 'view') {
       this.updating = true;
-      this.menu.setItems([...(this.session.serverSettingsCapability ? ['s  Organization / plugins (SERVER-WIDE)'] : []), 't  TUI colors (CLIENT ONLY)', 'b  Table fields / order (CLIENT ONLY)', 'l  Event visibility / rendering levels (CLIENT ONLY)', `c  Compact tool/steering phases in chat: ${this.settings.compactToolCalls ? 'on' : 'off'}`, 'h  History cache (CLIENT ONLY)']);
+      this.menu.setItems([...(this.session.serverSettingsCapability ? ['s  Organization / plugins (SERVER-WIDE)'] : []), 'f  Agent Info visibility (CLIENT ONLY)', 't  TUI colors (CLIENT ONLY)', 'b  Table fields / order (CLIENT ONLY)', 'l  Event visibility / rendering levels (CLIENT ONLY)', `c  Compact tool/steering phases in chat: ${this.settings.compactToolCalls ? 'on' : 'off'}`, 'h  History cache (CLIENT ONLY)']);
       this.menu.select(this.menuIndex);
       this.updating = false;
-      this.footer.setContent(' s server settings   t TUI colors   b table fields   l event visibility / rendering levels   c compact phases   h history cache   ↑↓ select   Enter open   Esc tree');
+      this.footer.setContent(' f Agent Info fields   s server settings   t TUI colors   b table fields   l event visibility / rendering levels   c compact phases   h history cache   ↑↓ select   Enter open   Esc tree');
     } else if (this.view === 'history-settings') {
       this.updating = true;
       this.menu.setItems((Object.keys(HISTORY_FIELDS) as (keyof HistorySettings)[]).map(key => `${HISTORY_FIELDS[key]}: ${this.settings.history[key]}`));

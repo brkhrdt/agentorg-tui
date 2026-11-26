@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentInfoFields, agentInfoPath, renderAgentInfo } from '../src/agent-info.js';
+import { agentInfoCatalog, agentInfoFields, agentInfoPath, agentInfoRuleState, renderAgentInfo } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -60,6 +60,25 @@ test('default overview and workspace group core settings and omit a null parent'
   expect(text).toContain('OVERVIEW'); expect(text).toContain('Model:'); expect(text).toContain('Harness:'); expect(text).toContain('Provider:');
   expect(text).toContain('WORKSPACE'); expect(text).toContain('Working directory:');
   expect(text).not.toContain('Parent ID:');
+});
+
+test('global catalog unions agents, applies future-safe subtree rules, and treats arrays as one field', () => {
+  const one = agent('one', null, { settings: { harness: 'fixture', extensions: { comet: { skills: ['alpha'], nested: { ready: true } } } } });
+  const two = agent('two', null, { settings: { harness: 'fixture', extensions: { comet: { skills: ['beta'], newField: 'later' }, other: { value: 3 } } } });
+  const catalog = agentInfoCatalog([one, two]);
+  expect(catalog.map(node => node.path)).toContain('/settings/extensions/comet/newField');
+  expect(catalog.map(node => node.path)).toContain('/settings/extensions/other/value');
+  const skills = agentInfoFields(one).find(field => field.path.endsWith('/skills'))!;
+  expect(skills.path).toBe('/settings/extensions/comet/skills');
+  expect(agentInfoFields(one).some(field => field.path.includes('/skills/0'))).toBe(false);
+  const rules = ['+/settings/extensions/comet/**'];
+  expect(agentInfoRuleState('/settings/extensions/comet/newNamespace/added', rules)).toBe(true);
+  expect(agentInfoRuleState('/settings/extensions/comet2/secret', rules)).toBe(false);
+  expect(agentInfoRuleState('/settings/extensions/comet/private', [...rules, '-/settings/extensions/comet/private/**'])).toBe(false);
+  expect(agentInfoRuleState('/settings/extensions/comet/private/public', [...rules, '-/settings/extensions/comet/private/**', '+/settings/extensions/comet/private/public'])).toBe(true);
+  expect(agentInfoRuleState('/settings/extensions/comet/legacy', ['/settings/extensions/comet/legacy'])).toBe(true);
+  expect(renderAgentInfo(one, false, rules)).toContain('• alpha');
+  expect(renderAgentInfo(two, false, rules)).toContain('later');
 });
 
 test('agent info does not truncate long or deeply nested values', () => {

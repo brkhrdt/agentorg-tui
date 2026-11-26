@@ -23,8 +23,8 @@ export const agentInfoPath = (parts: readonly string[]): string => parts.map(par
 export const agentInfoFields = (agent: Agent): { path: string; label: string }[] => {
   const result: { path: string; label: string }[] = [];
   const visit = (value: unknown, parts: string[]): void => {
-    if (value !== null && typeof value === 'object') {
-      const entries = Array.isArray(value) ? value.map((item, index) => [String(index), item] as const) : Object.entries(value);
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const entries = Object.entries(value);
       if (!entries.length) result.push({ path: agentInfoPath(parts), label: parts.join('.') || 'Agent' });
       else for (const [key, child] of entries) visit(child, [...parts, key]);
     } else result.push({ path: agentInfoPath(parts), label: parts.join('.') });
@@ -32,9 +32,39 @@ export const agentInfoFields = (agent: Agent): { path: string; label: string }[]
   for (const [key, value] of Object.entries(agent)) visit(value, [key]);
   return result;
 };
-export function defaultAgentInfoFields(agent: Agent): string[] {
-  const fields = agentInfoFields(agent);
-  return fields.filter(field => ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'].includes(field.path)).map(field => field.path);
+export interface AgentInfoCatalogNode { path: string; label: string; kind: 'group' | 'field' }
+export function agentInfoCatalog(agents: Iterable<Agent>): AgentInfoCatalogNode[] {
+  const nodes = new Map<string, AgentInfoCatalogNode>();
+  const core = ['name','id','parentId','state','revision','createdAt','updatedAt','removedAt','error','sessionId','sessionNumber','generation','settings.model','settings.harness','settings.provider','settings.cwd','settings.extensions'];
+  for (const field of core) {
+    const parts = field.split('.');
+    for (let i = 1; i <= parts.length; i++) { const pathParts = parts.slice(0, i); const path = agentInfoPath(pathParts); nodes.set(path, { path, label: pathParts.map(keyLabel).join(' · '), kind: i === parts.length && field !== 'settings.extensions' ? 'field' : 'group' }); }
+  }
+  const visit = (value: unknown, parts: string[]): void => {
+    const path = agentInfoPath(parts);
+    const kind = value !== null && typeof value === 'object' && !Array.isArray(value) ? 'group' : 'field';
+    const prior = nodes.get(path);
+    nodes.set(path, { path, label: parts.map(keyLabel).join(' · '), kind: prior?.kind === 'group' || kind === 'group' ? 'group' : 'field' });
+    if (kind === 'group') for (const [key, child] of Object.entries(value as Record<string, unknown>)) visit(child, [...parts, key]);
+  };
+  for (const agent of agents) for (const [key, value] of Object.entries(agent)) visit(value, [key]);
+  return [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+export function agentInfoRuleState(path: string, rules: readonly string[], defaults: readonly string[] = []): boolean {
+  let best = -1, visible = defaults.some(item => item === path || path.startsWith(`${item}/`));
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i]!;
+    const include = rule[0] === '+' ? true : rule[0] === '-' ? false : true;
+    const body = rule[0] === '+' || rule[0] === '-' ? rule.slice(1) : rule;
+    const subtree = body.endsWith('/**');
+    const base = subtree ? body.slice(0, -3) : body;
+    const match = subtree ? (path === base || path.startsWith(`${base}/`)) : path === base;
+    if (match && base.length >= best) { best = base.length; visible = include; }
+  }
+  return visible;
+}
+export function defaultAgentInfoFields(_agent?: Agent): string[] {
+  return ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'];
 }
 function valueLines(value: unknown, indent: number, label: string): string[] {
   const prefix = ' '.repeat(indent) + label;
@@ -57,7 +87,7 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
     if (!colors) return text;
     const headings = new Set(['OVERVIEW', 'WORKSPACE', 'SESSION', 'AGENT', 'HARNESS SETTINGS', 'METADATA / PLUGIN STATE']);
     return text.split('\n').map((line, index) => {
-      const safe = line.replace(/\[/g, '[[');
+      const safe = line.replace(/\[/g, '[[').replace(/\{/g, '{open}').replace(/\}/g, '{close}');
       if (index === 0) return `{${colors.status}-fg}{bold}${safe}{/bold}{/${colors.status}-fg}`;
       if (headings.has(line) || line.startsWith('EXTENSION · ') || line.startsWith('PLUGIN · ')) return `{${colors.heading}-fg}{bold}${safe}{/bold}{/${colors.heading}-fg}`;
       return safe;
@@ -68,15 +98,16 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
   if (visibleFields) {
     const state = String(agent.state ?? 'unknown').toUpperCase();
     lines.push(`@${clean(agent.name)}  ● ${clean(state)}`, '─'.repeat(48));
-    const allowed = new Set(visibleFields);
+    const defaults = visibleFields === undefined ? defaultAgentInfoFields(agent) : [];
+    const visible = (path: string): boolean => agentInfoRuleState(path, visibleFields, defaults);
     const labels = new Map<string, string>(sections.flatMap(([, fields]) => fields.map(([key, label]) => [key, label])));
     const walk = (value: unknown, parts: string[], output: string[]): void => {
       const path = agentInfoPath(parts);
-      if (value !== null && typeof value === 'object') {
-        const entries = Array.isArray(value) ? value.map((item, i) => [String(i), item] as const) : Object.entries(value);
-        if (!entries.length && (showAll || allowed.has(path))) output.push(`  ${parts.at(-1)}: ${Array.isArray(value) ? '[]' : '{}'}`);
+      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const entries = Object.entries(value);
+        if (!entries.length && (showAll || visible(path))) output.push(`  ${parts.at(-1)}: ${Array.isArray(value) ? '[]' : '{}'}`);
         for (const [key, child] of entries) walk(child, [...parts, key], output);
-      } else if (showAll || allowed.has(path)) {
+      } else if (showAll || visible(path)) {
         const nestedCore = parts[0] === 'settings' ? ({ model: 'Model', harness: 'Harness', provider: 'Provider', cwd: 'Working directory' } as Record<string, string>)[parts[1] ?? ''] : undefined;
         const label = parts.length === 1 ? `${labels.get(parts[0]!) ?? keyLabel(parts[0]!)}:` : `${nestedCore ?? (parts[0] === 'settings' && parts[1] === 'extensions' ? parts.slice(3) : parts.slice(1)).map(keyLabel).join('.')}:`;
         output.push(...valueLines(value, 2, `${label.padEnd(22)} `));
@@ -93,11 +124,11 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
     const grouped = new Map<string, string[]>();
     const add = (heading: string, row: string): void => { grouped.set(heading, [...(grouped.get(heading) ?? []), row]); };
     const collect = (node: unknown, parts: string[]): void => {
-      if (node !== null && typeof node === 'object') {
-        const entries = Array.isArray(node) ? node.map((child, index) => [String(index), child] as const) : Object.entries(node);
-        if (!entries.length && (showAll || allowed.has(agentInfoPath(parts)))) add(sectionFor(parts), `  ${keyLabel(parts.at(-1)!)}: ${Array.isArray(node) ? '[]' : '{}'}`);
+      if (node !== null && typeof node === 'object' && !Array.isArray(node)) {
+        const entries = Object.entries(node);
+        if (!entries.length && (showAll || visible(agentInfoPath(parts)))) add(sectionFor(parts), `  ${keyLabel(parts.at(-1)!)}: ${Array.isArray(node) ? '[]' : '{}'}`);
         for (const [childKey, child] of entries) collect(child, [...parts, childKey]);
-      } else if (showAll || allowed.has(agentInfoPath(parts))) {
+      } else if (showAll || visible(agentInfoPath(parts))) {
         const rows: string[] = []; walk(node, parts, rows);
         for (const row of rows) add(sectionFor(parts), row);
       }
@@ -108,7 +139,7 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
       const rows = grouped.get(heading);
       if (rows?.length) { if (lines.length) lines.push(''); lines.push(heading, ...rows); }
     }
-    const hidden = showAll ? 0 : agentInfoFields(agent).filter(field => !allowed.has(field.path)).length;
+    const hidden = showAll ? 0 : agentInfoFields(agent).filter(field => !visible(field.path)).length;
     lines.push('', showAll ? '0 fields hidden · all fields shown temporarily · a hide again · f choose fields' : `${hidden} fields hidden · a show all · f choose fields`);
     return style(lines.join('\n'));
   }

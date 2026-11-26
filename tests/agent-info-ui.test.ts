@@ -43,23 +43,23 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     expect(client.screen()).not.toContain('Enter open');
     client.keys('j'); await client.visible('"parentId": null');
     client.keys('\x1b[F'); await client.visible('"sessionId": "root-session"');
-    client.keys('j'); await client.visible('Name: coordinator');
+    client.keys('j'); await client.visible('@coordinator');
     client.keys('\x1b[6~'); await client.visible('VAR_20: value-20');
-    expect(client.screen()).not.toContain('Name: coordinator');
+    expect(client.screen()).not.toContain('@coordinator');
     client.keys('\x1b[F'); await client.visible('TAIL_ORIGINAL');
     await client.visible('WRAPPED_END');
     update({ name: 'renamed-live', revision: 2, sessionId: 'new-session', futureField: 'TAIL_UPDATED' });
     await client.visible('Agent info · renamed-live');
     await client.visible('TAIL_UPDATED'); // A refresh must not jump back to the top.
-    expect(client.screen()).not.toContain('Name: renamed-live');
+    expect(client.screen()).not.toContain('@renamed-live');
     client.keys('?'); await client.visible('Keys · agent-info');
     client.keys('\x1b'); await client.visible('TAIL_UPDATED');
-    client.keys('\x1b[H'); await client.visible('Name: renamed-live');
+    client.keys('\x1b[H'); await client.visible('@renamed-live');
     await visibleField('Revision', '2'); await visibleField('Session ID', 'new-session');
     client.keys('\x1b'); await client.visible('Agent actions · renamed-live');
     client.keys('\r'); await client.visible('Agent info · renamed-live'); // Restore the info menu selection.
     update({ removedAt: 'archive-time', state: 'stopped' });
-    await client.visible('Removed: archive-time'); // Keep the inspected ID even when it leaves the tree.
+    await visibleField('Removed', 'archive-time'); // Keep the inspected ID even when it leaves the tree.
     agents = [worker];
     const snapshots = requests.filter(method => method === 'organization.snapshot').length;
     for (const socket of mock.sockets) send(socket, event(++seq, 'agent.session_replaced', {}));
@@ -78,13 +78,13 @@ test('invented extension fields appear in summary and grouped picker, and visibi
   });
   const client = terminalClient(mock.path, mock.directory);
   try {
-    await client.visible('  root'); client.keys('i'); await client.visible('Agent info · root');
+    await client.visible('root'); client.keys('i'); await client.visible('Agent info · root');
     client.keys('a'); await client.visible('EXTENSION · invented_extension'); await client.visible('fixture-secret');
-    client.keys('a'); client.keys('f'); await client.visible('Choose Agent Info fields');
+    client.keys('a'); client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('EXTENSION · invented_extension');
-    client.keys(' '); client.keys('s'); await client.visible('Agent info · root');
-    client.keys('f'); await client.visible('Choose Agent Info fields');
-    await client.visible('☑ id');
+    client.keys(' '); await client.visible('[x] Name'); client.keys('s'); await client.visible('Agent info · root');
+    client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
+    await client.visible('[x] Name');
     client.keys('\x1b'); await client.visible('Agent info · root');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
