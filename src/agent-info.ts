@@ -51,6 +51,23 @@ function valueLines(value: unknown, indent: number, label: string): string[] {
 export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: readonly string[], showAll = false): string {
   if (raw) return jsonText(agent, 2);
   const lines: string[] = [];
+  if (visibleFields) {
+    const allowed = new Set(visibleFields);
+    const walk = (value: unknown, parts: string[], output: string[]): void => {
+      const path = agentInfoPath(parts);
+      if (value !== null && typeof value === 'object') {
+        const entries = Array.isArray(value) ? value.map((item, i) => [String(i), item] as const) : Object.entries(value);
+        if (!entries.length && (showAll || allowed.has(path))) output.push(`  ${parts.at(-1)}: ${Array.isArray(value) ? '[]' : '{}'}`);
+        for (const [key, child] of entries) walk(child, [...parts, key], output);
+      } else if (showAll || allowed.has(path)) output.push(...valueLines(value, 2, `${parts.at(-1)}:`));
+    };
+    for (const [key, value] of Object.entries(agent)) {
+      const section = known.has(key) ? (key === 'settings' ? 'HARNESS SETTINGS' : key === 'metadata' ? 'METADATA / PLUGIN STATE' : key === 'sessionId' || key === 'sessionNumber' || key === 'generation' ? 'SESSION' : 'AGENT') : `PLUGIN · ${key}`;
+      const group: string[] = []; walk(value, [key], group);
+      if (group.length) { if (lines.length) lines.push(''); lines.push(section, ...group); }
+    }
+    return lines.join('\\n');
+  }
   for (const [heading, fields] of sections) {
     const present = fields.filter(([key]) => Object.hasOwn(agent, key));
     if (!present.length) continue;

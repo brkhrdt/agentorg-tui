@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { renderAgentInfo } from '../src/agent-info.js';
+import { agentInfoFields, agentInfoPath, renderAgentInfo } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -36,6 +36,18 @@ test('readable agent info handles minimal records, multiline values and terminal
   const raw = renderAgentInfo(record, true);
   expect(raw).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
   expect(JSON.parse(raw)).toEqual(record);
+});
+
+test('invented plugin namespace is dynamically discoverable, filterable, and retained in raw JSON', () => {
+  const record = agent('root', null, { comet_plugin: { nested: { 'odd/key~': 'visible-value', hidden: 'private-value' } } });
+  const fields = agentInfoFields(record);
+  const path = agentInfoPath(['comet_plugin', 'nested', 'odd/key~']);
+  expect(fields.map(field => field.path)).toContain(path);
+  const summary = renderAgentInfo(record, false, [path]);
+  expect(summary).toContain('visible-value');
+  expect(summary).not.toContain('private-value');
+  expect(renderAgentInfo(record, false, [path], true)).toContain('private-value');
+  expect(JSON.parse(renderAgentInfo(record, true))).toEqual(record);
 });
 
 test('agent info does not truncate long or deeply nested values', () => {

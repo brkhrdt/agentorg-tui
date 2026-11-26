@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { renderAgentInfo } from './agent-info.js';
+import { agentInfoFields, renderAgentInfo } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -35,7 +35,7 @@ function sameComposeIdentity(a: ComposeIdentity, b: ComposeIdentity): boolean {
   if (a.kind !== b.kind) return false;
   return a.kind === 'chat' ? a.id === (b as { kind: 'chat'; id: string }).id : a.agentId === (b as { kind: 'prompt'; agentId: string }).agentId;
 }
-type View = 'history-settings' | 'history-field' | 'settings-choice-setup' | 'settings-options' | 'settings-records' | 'server-settings' | 'server-group' | 'server-field' | 'server-confirm' | 'server-facts' | 'volume-destination' | 'volume-edit-confirm' | 'structured' | 'structured-filter' | 'structured-raw' | 'entry-key' | 'entry-type' | 'entry-value' | 'keys' | 'tree' | 'view' | 'colors' | 'table-fields' | 'levels' | 'chat' | 'raw-events' | 'raw-event-json' | 'prompt' | 'agent-search' | 'agent-skills' | 'agent-skills-filter' | 'local-skill-path' | 'local-skill-confirm' | 'skill-details' | 'catalog-manager' | 'catalog-delete-confirm' | 'actions' | 'agent-edit' | 'agent-field' | 'harness-options' | 'image-scope' | 'confirm' | 'agent-info';
+type View = 'history-settings' | 'history-field' | 'settings-choice-setup' | 'settings-options' | 'settings-records' | 'server-settings' | 'server-group' | 'server-field' | 'server-confirm' | 'server-facts' | 'volume-destination' | 'volume-edit-confirm' | 'structured' | 'structured-filter' | 'structured-raw' | 'entry-key' | 'entry-type' | 'entry-value' | 'keys' | 'tree' | 'view' | 'colors' | 'table-fields' | 'levels' | 'chat' | 'raw-events' | 'raw-event-json' | 'prompt' | 'agent-search' | 'agent-skills' | 'agent-skills-filter' | 'local-skill-path' | 'local-skill-confirm' | 'skill-details' | 'catalog-manager' | 'catalog-delete-confirm' | 'actions' | 'agent-edit' | 'agent-field' | 'harness-options' | 'image-scope' | 'confirm' | 'agent-info' | 'agent-info-fields';
 
 function urlLikeSkillSource(source: string): boolean { return /^[a-z][a-z0-9+.-]*:/i.test(source) || source.startsWith('//') || /^[^/\s]+@[^:\s]+:/.test(source); }
 function pathCompletionAllowed(source: string): boolean {
@@ -220,6 +220,8 @@ export class UI {
   private infoAgentId?: string;
   private infoReturn: { view: 'tree' | 'actions'; index: number } = { view: 'tree', index: 0 };
   private infoRaw = false;
+  private infoShowAll = false;
+  private infoDraft: string[] = [];
   private lastInfo = '';
   private pendingAction?: { method: LifecycleMethod; agentId: string; label: string };
   private skillPicker?: { editor: AgentEditor; states: SkillStates; choices: SkillChoice[]; returnIndex: number; filter: string };
@@ -773,12 +775,19 @@ export class UI {
     ];
     if (this.view === 'agent-info') return [
       action('j', this.infoRaw ? 'Readable agent info' : 'Full agent JSON', () => { this.infoRaw = !this.infoRaw; this.draw(); this.details.setScroll(0); this.screen.render(); }),
+      action('a', this.infoShowAll ? 'Hide temporarily shown fields' : 'Show all fields temporarily', () => { this.infoShowAll = !this.infoShowAll; this.draw(); }),
+      action('f', 'Choose visible fields', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? (target ? agentInfoFields(target).filter(field => ['name','id','parentId','state','settings','sessionId','sessionNumber'].some(key => field.path === `/${key}`)).map(field => field.path) : []))]; this.setView('agent-info-fields'); this.draw(); }),
       ...(['pageup', 'pagedown', 'home', 'end', 'C-home', 'C-end'] as const).map(key => action(key,
         key.endsWith('home') ? 'Top' : key.endsWith('end') ? 'Bottom' : key === 'pageup' ? 'Previous page' : 'Next page', () => this.scrollAgentInfo(key))),
       action('escape', `Back to ${this.infoReturn.view === 'tree' ? 'tree' : 'agent actions'}`, () => {
         const { view, index } = this.infoReturn;
         this.setView(view); this.menuIndex = index; this.draw();
       }),
+    ];
+    if (this.view === 'agent-info-fields') return [
+      action('space', 'Toggle selected field', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); const field = target ? agentInfoFields(target)[this.menuIndex]?.path : undefined; if (field) this.infoDraft = this.infoDraft.includes(field) ? this.infoDraft.filter(item => item !== field) : [...this.infoDraft, field]; this.draw(); }),
+      action('s', 'Save visibility choices', () => { this.settings.agentInfoVisibleFields = [...this.infoDraft]; this.saveSettings(); this.setView('agent-info'); this.draw(); }),
+      action('escape', 'Cancel field picker', () => { this.setView('agent-info'); this.draw(); }),
     ];
     if (this.view === 'structured') return [
       action('a', 'Add entry', () => this.openEntry(true)), action('e', 'Edit selected entry', () => this.openEntry(false)), action('enter', 'Edit selected entry', choose),
@@ -2499,7 +2508,7 @@ export class UI {
     this.menu.width = '100%';
     this.preview.hide();
     const store = this.session.store;
-    const agent = this.view === 'agent-info' ? store.agents.get(this.infoAgentId ?? '') :
+    const agent = this.view === 'agent-info' || this.view === 'agent-info-fields' ? store.agents.get(this.infoAgentId ?? '') :
       this.view === 'chat' ? store.agents.get(this.chatAgent ?? '') :
       this.view === 'prompt' ? store.agents.get(this.promptAgent ?? '') : this.selected();
     const structuredLabel = this.structuredServer ? this.serverField?.label : this.structuredField ? this.editor?.label(this.structuredField) : '';
@@ -2512,7 +2521,7 @@ export class UI {
       this.view === 'entry-type' ? `Edit ${structuredLabel} · value type` :
       this.view === 'entry-key' || this.view === 'entry-value' ? `Edit ${structuredLabel} · ${this.view === 'entry-key' ? 'name' : `value (${this.entry.type})`}` :
       this.view === 'keys' ? `Keys · ${this.keyContext?.view} · press a shown key` : this.view === 'chat' ? `Chat · ${agentHierarchy(agent, store.agents) || this.chatAgent}` :
-      this.view === 'agent-info' ? `Agent info · ${agent?.name ?? this.infoAgentId} · ${this.infoRaw ? 'JSON' : 'read-only'}` :
+      this.view === 'agent-info' || this.view === 'agent-info-fields' ? `Agent info · ${agent?.name ?? this.infoAgentId} · ${this.infoRaw ? 'JSON' : 'read-only'}` :
       this.view === 'skill-details' ? `Registered skill repository · ${this.skillDetailsFocus?.name ?? 'unknown'}` :
       this.view === 'catalog-manager' ? 'Manage registered catalog skills · reversible retirement' :
       this.view === 'catalog-delete-confirm' ? `Confirm permanent deletion · ${this.pendingCatalogDelete?.name ?? 'unknown skill'}` :
@@ -2605,8 +2614,14 @@ export class UI {
         this.details.setScroll(scroll);
       }
       this.footer.setContent(' ↑↓ scroll  PgUp/PgDn page  Home/End top/bottom  ? keys  Esc back to Skills');
+    } else if (this.view === 'agent-info-fields') {
+      const fields = agent ? agentInfoFields(agent) : [];
+      this.updating = true;
+      this.menu.setItems(fields.map(field => `${this.menuIndex >= 0 && fields[this.menuIndex]?.path === field.path ? '›' : ' '} [${this.infoDraft.includes(field.path) ? 'x' : ' '}] ${field.label}  ${field.path}`));
+      this.menu.select(this.menuIndex); this.updating = false;
+      this.footer.setContent(' ↑↓ select  Space toggle  s save  Esc cancel');
     } else if (this.view === 'agent-info') {
-      const content = agent ? renderAgentInfo(agent, this.infoRaw) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
+      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? agentInfoFields(agent).filter(field => ['/name','/id','/parentId','/state','/settings','/sessionId','/sessionNumber','/generation'].some(path => field.path === path)).map(field => field.path), this.infoShowAll) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
       if (content !== this.lastInfo) {
         const scroll = this.details.getScroll();
         this.details.setContent(content); this.lastInfo = content;

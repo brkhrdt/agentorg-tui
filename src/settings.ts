@@ -118,6 +118,7 @@ export class Settings {
   /** Subtype defaults explicitly set to inherit their parent level. */
   inheritedLevels = new Set<string>();
   tableFields: TableField[] = [...DEFAULT_TABLE_FIELDS];
+  agentInfoVisibleFields?: string[];
   compactToolCalls = false;
   colors: Record<ColorSetting, string> = { ...DEFAULT_COLORS };
   color(key: ColorSetting): string { return resolveColor(this.colors, key); }
@@ -139,6 +140,10 @@ export class Settings {
           (data.inheritedLevels !== undefined && (!Array.isArray(data.inheritedLevels) || !data.inheritedLevels.every((v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 256)))) throw new Error('Invalid settings format');
       if (data.history !== undefined) settings.history = historySettings(data.history);
       settings.tableFields = normalizeTableFields(data.tableFields);
+      if (data.agentInfoVisibleFields !== undefined) {
+        if (!Array.isArray(data.agentInfoVisibleFields) || !data.agentInfoVisibleFields.every((field: unknown) => typeof field === 'string' && field.length <= 2048)) throw new Error('Invalid agentInfoVisibleFields setting');
+        settings.agentInfoVisibleFields = [...new Set(data.agentInfoVisibleFields as string[])];
+      }
       if (data.compactToolCalls !== undefined && typeof data.compactToolCalls !== 'boolean') throw new Error('Invalid compactToolCalls setting');
       settings.compactToolCalls = data.compactToolCalls ?? false;
       if (data.colors !== undefined) {
@@ -171,7 +176,7 @@ export class Settings {
   async save(path: string): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const temporary = `${path}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify({ levels: this.levels, inheritedLevels: [...this.inheritedLevels].sort(), tableFields: this.tableFields, compactToolCalls: this.compactToolCalls, colors: this.colors, history: this.history }, null, 2) + '\n', { mode: 0o600 });
+    await writeFile(temporary, JSON.stringify({ levels: this.levels, inheritedLevels: [...this.inheritedLevels].sort(), tableFields: this.tableFields, compactToolCalls: this.compactToolCalls, colors: this.colors, history: this.history, ...(this.agentInfoVisibleFields ? { agentInfoVisibleFields: this.agentInfoVisibleFields } : {}) }, null, 2) + '\n', { mode: 0o600 });
     await rename(temporary, path);
   }
 }
