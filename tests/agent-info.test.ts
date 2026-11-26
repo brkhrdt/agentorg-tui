@@ -44,6 +44,8 @@ test('invented plugin namespace is dynamically discoverable, filterable, and ret
   const path = agentInfoPath(['comet_plugin', 'nested', 'odd/key~']);
   expect(fields.map(field => field.path)).toContain(path);
   const summary = renderAgentInfo(record, false, [path]);
+  expect(summary).toContain('@root');
+  expect(summary).toContain('PLUGIN · comet_plugin');
   expect(summary).toContain('visible-value');
   expect(summary).not.toContain('private-value');
   expect(renderAgentInfo(record, false, [path], true)).toContain('private-value');

@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoFields, renderAgentInfo } from './agent-info.js';
+import { agentInfoFields, defaultAgentInfoFields, renderAgentInfo } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -776,7 +776,7 @@ export class UI {
     if (this.view === 'agent-info') return [
       action('j', this.infoRaw ? 'Readable agent info' : 'Full agent JSON', () => { this.infoRaw = !this.infoRaw; this.draw(); this.details.setScroll(0); this.screen.render(); }),
       action('a', this.infoShowAll ? 'Hide temporarily shown fields' : 'Show all fields temporarily', () => { this.infoShowAll = !this.infoShowAll; this.draw(); }),
-      action('f', 'Choose visible fields', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? (target ? agentInfoFields(target).filter(field => ['name','id','parentId','state','settings','sessionId','sessionNumber'].some(key => field.path === `/${key}`)).map(field => field.path) : []))]; this.setView('agent-info-fields'); this.draw(); }),
+      action('f', 'Choose visible fields', () => { const target = this.session.store.agents.get(this.infoAgentId ?? ''); this.infoDraft = [...(this.settings.agentInfoVisibleFields ?? (target ? defaultAgentInfoFields(target) : []))]; this.menuIndex = 0; this.setView('agent-info-fields'); this.draw(); }),
       ...(['pageup', 'pagedown', 'home', 'end', 'C-home', 'C-end'] as const).map(key => action(key,
         key.endsWith('home') ? 'Top' : key.endsWith('end') ? 'Bottom' : key === 'pageup' ? 'Previous page' : 'Next page', () => this.scrollAgentInfo(key))),
       action('escape', `Back to ${this.infoReturn.view === 'tree' ? 'tree' : 'agent actions'}`, () => {
@@ -2239,7 +2239,7 @@ export class UI {
       this.rawView.show(); this.rawView.focus();
     } else if (view === 'agent-info' || view === 'skill-details') {
       this.details.show(); this.details.focus();
-    } else if (['history-settings', 'settings-options', 'settings-records', 'server-settings', 'server-group', 'server-confirm', 'server-facts', 'volume-edit-confirm', 'structured', 'entry-type', 'keys', 'view', 'colors', 'table-fields', 'levels', 'agent-skills', 'local-skill-confirm', 'catalog-manager', 'catalog-delete-confirm', 'actions', 'agent-edit', 'harness-options', 'image-scope', 'confirm'].includes(view)) {
+    } else if (['history-settings', 'settings-options', 'settings-records', 'server-settings', 'server-group', 'server-confirm', 'server-facts', 'volume-edit-confirm', 'structured', 'entry-type', 'keys', 'view', 'colors', 'table-fields', 'levels', 'agent-skills', 'local-skill-confirm', 'catalog-manager', 'catalog-delete-confirm', 'agent-info-fields', 'actions', 'agent-edit', 'harness-options', 'image-scope', 'confirm'].includes(view)) {
       this.menu.show(); this.menu.focus();
     } else {
       if (view === 'chat') this.chat.show();
@@ -2521,7 +2521,8 @@ export class UI {
       this.view === 'entry-type' ? `Edit ${structuredLabel} · value type` :
       this.view === 'entry-key' || this.view === 'entry-value' ? `Edit ${structuredLabel} · ${this.view === 'entry-key' ? 'name' : `value (${this.entry.type})`}` :
       this.view === 'keys' ? `Keys · ${this.keyContext?.view} · press a shown key` : this.view === 'chat' ? `Chat · ${agentHierarchy(agent, store.agents) || this.chatAgent}` :
-      this.view === 'agent-info' || this.view === 'agent-info-fields' ? `Agent info · ${agent?.name ?? this.infoAgentId} · ${this.infoRaw ? 'JSON' : 'read-only'}` :
+      this.view === 'agent-info-fields' ? `Choose Agent Info fields · ${agent?.name ?? this.infoAgentId} · visibility preferences` :
+      this.view === 'agent-info' ? `Agent info · ${agent?.name ?? this.infoAgentId} · ${this.infoRaw ? 'JSON' : 'read-only'}` :
       this.view === 'skill-details' ? `Registered skill repository · ${this.skillDetailsFocus?.name ?? 'unknown'}` :
       this.view === 'catalog-manager' ? 'Manage registered catalog skills · reversible retirement' :
       this.view === 'catalog-delete-confirm' ? `Confirm permanent deletion · ${this.pendingCatalogDelete?.name ?? 'unknown skill'}` :
@@ -2617,11 +2618,11 @@ export class UI {
     } else if (this.view === 'agent-info-fields') {
       const fields = agent ? agentInfoFields(agent) : [];
       this.updating = true;
-      this.menu.setItems(fields.map(field => `${this.menuIndex >= 0 && fields[this.menuIndex]?.path === field.path ? '›' : ' '} [${this.infoDraft.includes(field.path) ? 'x' : ' '}] ${field.label}  ${field.path}`));
+      this.menu.setItems(fields.map(field => `${this.infoDraft.includes(field.path) ? '☑' : '☐'} ${field.label.split('.').map(part => part.replace(/([a-z])([A-Z])/g, '$1 $2')).join(' · ')}`));
       this.menu.select(this.menuIndex); this.updating = false;
-      this.footer.setContent(' ↑↓ select  Space toggle  s save  Esc cancel');
+      this.footer.setContent(' ↑↓ select  Space toggle  s Save visibility  Esc Cancel');
     } else if (this.view === 'agent-info') {
-      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? agentInfoFields(agent).filter(field => ['/name','/id','/parentId','/state','/settings','/sessionId','/sessionNumber','/generation'].some(path => field.path === path)).map(field => field.path), this.infoShowAll) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
+      const content = agent ? renderAgentInfo(agent, this.infoRaw, this.settings.agentInfoVisibleFields ?? defaultAgentInfoFields(agent), this.infoShowAll) : `Agent ${clean(this.infoAgentId ?? '')} is no longer in the current snapshot.`;
       if (content !== this.lastInfo) {
         const scroll = this.details.getScroll();
         this.details.setContent(content); this.lastInfo = content;
