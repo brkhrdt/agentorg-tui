@@ -2627,7 +2627,7 @@ export class UI {
         this.details.setContent(content); this.lastInfo = content;
         this.details.setScroll(scroll);
       }
-      this.footer.setContent(' ↑↓ scroll  PgUp/PgDn page  Home/End top/bottom  j readable/JSON  ? keys  Esc back');
+      this.footer.setContent(' ↑↓ scroll  PgUp/PgDn page  Home/End top/bottom  f fields  a show all  j JSON  ? keys  Esc back');
     } else if (this.view === 'tree' || this.view === 'prompt' || this.view === 'agent-search') {
       const allRows = store.tree();
       // Prompt and search retain the tree's folded projection; only the viewport changes.

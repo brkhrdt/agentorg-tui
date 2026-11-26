@@ -53,20 +53,27 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
   const lines: string[] = [];
   if (visibleFields) {
     const allowed = new Set(visibleFields);
+    const labels = new Map<string, string>(sections.flatMap(([, fields]) => fields.map(([key, label]) => [key, label])));
     const walk = (value: unknown, parts: string[], output: string[]): void => {
       const path = agentInfoPath(parts);
       if (value !== null && typeof value === 'object') {
         const entries = Array.isArray(value) ? value.map((item, i) => [String(i), item] as const) : Object.entries(value);
         if (!entries.length && (showAll || allowed.has(path))) output.push(`  ${parts.at(-1)}: ${Array.isArray(value) ? '[]' : '{}'}`);
         for (const [key, child] of entries) walk(child, [...parts, key], output);
-      } else if (showAll || allowed.has(path)) output.push(...valueLines(value, 2, `${parts.at(-1)}:`));
+      } else if (showAll || allowed.has(path)) {
+        const label = parts.length === 1 ? `${labels.get(parts[0]!) ?? keyLabel(parts[0]!)}:` : `${parts.slice(1).map(keyLabel).join('.')}:`;
+        output.push(...valueLines(value, 2, label));
+      }
     };
+    const sectionFor = (key: string): string => sections.find(([, fields]) => fields.some(([field]) => field === key))?.[0] ?? `PLUGIN · ${key}`;
+    const grouped = new Map<string, string[]>();
     for (const [key, value] of Object.entries(agent)) {
-      const section = known.has(key) ? (key === 'settings' ? 'HARNESS SETTINGS' : key === 'metadata' ? 'METADATA / PLUGIN STATE' : key === 'sessionId' || key === 'sessionNumber' || key === 'generation' ? 'SESSION' : 'AGENT') : `PLUGIN · ${key}`;
-      const group: string[] = []; walk(value, [key], group);
-      if (group.length) { if (lines.length) lines.push(''); lines.push(section, ...group); }
+      const group = grouped.get(sectionFor(key)) ?? [];
+      walk(value, [key], group);
+      if (group.length) grouped.set(sectionFor(key), group);
     }
-    return lines.join('\\n');
+    for (const [heading, rows] of grouped) { if (lines.length) lines.push(''); lines.push(heading, ...rows); }
+    return lines.join('\n');
   }
   for (const [heading, fields] of sections) {
     const present = fields.filter(([key]) => Object.hasOwn(agent, key));
