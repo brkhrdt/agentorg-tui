@@ -1974,6 +1974,8 @@ export class UI {
     const value = this.composer.getValue();
     this.composeController.refresh(value);
     const recipient = this.currentMentionRecipient();
+    const priorSpan = this.composeSpan, priorContext = this.composeResultContext;
+    const priorSelected = this.composeCandidates[this.composeSelection];
     const next = this.effectiveComposeSpan(value);
     const snapshot = this.composeCandidateSnapshot;
     if (next?.kind === 'path' && snapshot && snapshot.recipient === recipient && snapshot.cwd === this.session.store.agents.get(recipient ?? '')?.settings.cwd && snapshot.sourceId === this.composePathSource.id && snapshot.span.start === next.start) {
@@ -2005,22 +2007,24 @@ export class UI {
     }
     if (!this.session.pathCompletion) {
       this.composeController.invalidate();
-      this.composeRequest++; this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined;
+      this.composeRequest++; this.composeSpan = undefined; this.composeCandidates = []; this.composeSelection = 0; this.composeCandidateSnapshot = undefined; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined;
       return;
     }
+    const agent = this.session.store.agents.get(recipient);
+    const cwd = agent?.settings.cwd;
+    const compatibleRefinement = !!priorSelected && priorSpan?.kind === 'path' && priorSpan.start === next.start && next.query.startsWith(priorSpan.query) &&
+      priorContext?.recipient === recipient && priorContext.cwd === cwd && priorContext.sourceId === this.composePathSource.id;
     const key = this.composeKey(next);
     if (this.composeDismissed && this.composeDismissed !== key) this.composeDismissed = undefined;
     this.composeSpan = next; this.composeRecipient = recipient;
     if (this.composeDismissed === key) {
       this.composeController.invalidate();
       this.composeRequest++; if (this.composeTimer) clearTimeout(this.composeTimer); this.composeTimer = undefined;
-      this.composeSpan = undefined; this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined; this.mentionPanel.hide(); return;
+      this.composeSpan = undefined; this.composeCandidates = []; this.composeSelection = 0; this.composeCandidateSnapshot = undefined; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = undefined; this.composeLookupKey = undefined; this.mentionPanel.hide(); return;
     }
-    const agent = this.session.store.agents.get(recipient);
-    const cwd = agent?.settings.cwd;
     if (typeof cwd !== 'string' || !cwd.length) {
       this.composeController.invalidate();
-      this.composeSpan = next; this.composeCandidates = []; this.composeStatus = 'Recipient cwd unavailable';
+      this.composeSpan = next; this.composeCandidates = []; this.composeSelection = 0; this.composeCandidateSnapshot = undefined; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeStatus = 'Recipient cwd unavailable';
       this.composeRequest++; this.draw(); return;
     }
     const sourceId = this.composePathSource.id;
@@ -2029,7 +2033,8 @@ export class UI {
     this.composeController.invalidate();
     this.composeLookupKey = lookupKey;
     const request = ++this.composeRequest, draft = value;
-    this.composeCandidates = []; this.composeResultDraft = undefined; this.composeResultContext = undefined; this.composeSelection = 0; this.composeStatus = undefined;
+    if (!compatibleRefinement) { this.composeCandidates = []; this.composeResultContext = undefined; this.composeSelection = 0; }
+    this.composeResultDraft = undefined; this.composeStatus = undefined;
     if (this.composeTimer) clearTimeout(this.composeTimer);
     this.composeTimer = setTimeout(() => {
       this.composeTimer = undefined;
@@ -2055,7 +2060,12 @@ export class UI {
       // organization.paths already filters/ranks before its bounded limit;
       // preserve that server order rather than reranking a truncated subset.
       const entries = completion.entries;
-      this.composeCandidates = entries; if (entries.length) this.composeCandidateSnapshot = { span: lookup.span, candidates: entries, recipient: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId, saturated: entries.length >= 5 }; this.composeResultDraft = lookup.draft; this.composeResultContext = { recipient: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }; this.composeStatus = this.composeCandidates.length ? undefined : 'No matching paths';
+      const selected = this.composeCandidates[this.composeSelection];
+      const selectedIndex = selected ? entries.findIndex(item => item.name === selected.name && item.path === selected.path && item.kind === selected.kind) : -1;
+      this.composeCandidates = entries; this.composeSelection = selectedIndex >= 0 ? selectedIndex : 0;
+      if (entries.length) this.composeCandidateSnapshot = { span: lookup.span, candidates: entries, recipient: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId, saturated: entries.length >= 5 };
+      else this.composeCandidateSnapshot = undefined;
+      this.composeResultDraft = lookup.draft; this.composeResultContext = { recipient: lookup.recipient, cwd: lookup.cwd, sourceId: lookup.sourceId }; this.composeStatus = this.composeCandidates.length ? undefined : 'No matching paths';
       const proseBoundary = !entries.length && !completion.isDirectory && hasUnescapedWhitespace(lookup.span.query);
       if (proseBoundary) {
         // Once prose has made a path lookup empty, hide the no-match row but
@@ -2073,7 +2083,7 @@ export class UI {
     }).catch(error => {
       this.composeController.settle(lookupToken);
       if (!current()) return;
-      this.composeCandidates = [];
+      this.composeCandidates = []; this.composeSelection = 0; this.composeCandidateSnapshot = undefined; this.composeResultDraft = undefined; this.composeResultContext = undefined;
       this.composeStatus = error instanceof ApiError && error.code === 'INVALID_PATH' && suppressInvalidPathForProse(lookup.span.query) ? undefined : (error as Error).message;
       this.composeShift = true; this.draw();
     }).finally(() => {
@@ -2084,7 +2094,9 @@ export class UI {
   private acceptComposePath(): void {
     const span = this.composeSpan, item = this.composeCandidates[this.composeSelection];
     if (!span || !item || !this.session.pathCompletion || this.currentMentionRecipient() !== this.composeRecipient) return;
-    const value = this.composer.getValue(), recipient = this.composeRecipient, context = this.composeResultContext;
+    const value = this.composer.getValue();
+    if (value !== this.composeResultDraft) return; // Provisional rows are visible but never Tab-acceptable.
+    const recipient = this.composeRecipient, context = this.composeResultContext;
     let currentResult = false;
     if (this.composeResultDraft !== undefined) this.composeController.runIfCurrent({ request: this.composeRequest, draft: this.composeResultDraft }, value, () => { currentResult = true; });
     if (!recipient || !context || value !== this.composeResultDraft || !currentResult || context.recipient !== recipient || context.sourceId !== this.composePathSource.id || this.session.store.agents.get(recipient)?.settings.cwd !== context.cwd) {

@@ -18,7 +18,7 @@ test('path refinement paints the retained selected candidate throughout the debo
   Object.assign(ui, {
     view: 'chat', closing: false, composeSpan: { kind: 'path', start: 0, query: './f' },
     composeCandidates: [{ name: 'foobar.txt', path: '/root/foobar.txt', kind: 'file' }, { name: 'food.txt', path: '/root/food.txt', kind: 'file' }],
-    composeSelection: 1, composeCandidateSnapshot: undefined, composeResultDraft: undefined, composeResultContext: undefined,
+    composeSelection: 1, composeCandidateSnapshot: undefined, composeResultDraft: './f', composeResultContext: { recipient: 'root', cwd: '/root', sourceId: 'source' },
     composeStatus: undefined, composeDismissed: undefined, composeAcceptedFile: undefined, composeLookupKey: 'previous-key',
     composeRecipient: 'root', composeRequest: 1, composeTimer: undefined, composeQueued: undefined, composeInFlight: false,
     composeController: new ComposeCompletionController(), composePathSource: { id: 'source', complete: () => pending },
@@ -47,14 +47,26 @@ test('path refinement paints the retained selected candidate throughout the debo
     // The composer redraws immediately after refresh, before the 75ms lookup debounce fires.
     ui.draw();
     const refinedFrame = frames.at(-1);
+    expect(ui.composeStatus).toBeUndefined(); // Provisional rows do not flash Loading or replace current status.
     expect(refinedFrame?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]']);
     expect(refinedFrame?.selected).toBe(1);
     expect(refinedFrame?.selectedText).toBe('› food.txt  [file]');
     expect(refinedFrame?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
+    ui.acceptComposePath(); // Visible provisional rows are not eligible for Tab.
+    expect(ui.composer.getValue()).toBe('./foo');
     await vi.advanceTimersByTimeAsync(75);
     expect(ui.composeInFlight).toBe(true);
     ui.draw(); // Lookup has begun but response is deliberately held.
     expect(frames.at(-1)?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]']);
+    expect(frames.at(-1)?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
+    resolveLookup({ entries: [
+      { name: 'food.txt', path: '/root/food.txt', kind: 'file' },
+      { name: 'foobar.txt', path: '/root/foobar.txt', kind: 'file' },
+    ], isDirectory: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ui.composeSelection).toBe(0);
+    ui.draw();
+    expect(frames.at(-1)?.rows).toEqual(['› food.txt  [file]', '  foobar.txt  [file]']);
     expect(frames.at(-1)?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
   } finally {
     resolveLookup({ entries: [], isDirectory: false });
