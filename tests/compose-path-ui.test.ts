@@ -85,13 +85,14 @@ for (const view of ['chat', 'prompt'] as const) {
     } finally { await tui.close(); await mock.close(); }
   });
 
-  test(`${view} ignores a delayed space-path response after a later ./ trigger`, async () => {
-    const inputs: string[] = [];
+  test(`${view} ignores a delayed escaped-path response after an unescaped prose boundary`, async () => {
+    const inputs: string[] = [], prompts: any[] = [];
     let pendingSpace: { socket: import('node:net').Socket; id: string } | undefined;
     const firstFive = ['foo', 'fooa', 'foob', 'fooc', 'food'].map(name => ({ name, path: `/recipient/${name}`, kind: 'file' as const }));
     const mock = await mockServer((socket, request) => {
       if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root', null, { name: 'Root', settings: { harness: 'pi', cwd: '/recipient' } })], operations: [], capabilities: { pathCompletion: true } });
       else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false, hasMore: false });
+      else if (request.method === 'agent.prompt') { prompts.push(request.params); respond(socket, request.id, operation('completed')); }
       else if (request.method === 'organization.paths') {
         const input = request.params.input as string;
         inputs.push(input);
@@ -118,8 +119,11 @@ for (const view of ['chat', 'prompt'] as const) {
       expect(tui.screen()).not.toContain('foo bar.txt');
       tui.keys('\t'); await new Promise(resolve => setTimeout(resolve, 30));
       expect(tui.screen()).toContain('─ > ./foo\\ b prose');
-      expect(tui.screen()).not.toContain('─ > ./foo\\ b prose\\t');
       expect(tui.screen()).not.toMatch(/foo bar\.txt\s+\[file\]/u);
+      if (view === 'prompt') {
+        tui.keys('\r'); await waitFor(() => prompts.length === 1);
+        expect(prompts[0]?.text).toBe('./foo\\ b prose');
+      }
     } finally { await tui.close(); await mock.close(); }
   });
 
@@ -212,22 +216,28 @@ for (const view of ['chat', 'prompt'] as const) {
 
   test(`${view} settled ./ok miss does not flash loading while editing or after prose boundary`, async () => {
     const inputs: string[] = [];
+    let pending: { socket: import('node:net').Socket; id: string } | undefined;
     const mock = await mockServer((socket, request) => {
       if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root', null, { name: 'Root', settings: { harness: 'pi', cwd: '/recipient' } })], operations: [], capabilities: { pathCompletion: true } });
       else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false, hasMore: false });
-      else if (request.method === 'organization.paths') { inputs.push(request.params.input); respond(socket, request.id, { path: request.params.input, isDirectory: false, entries: [] }); }
+      else if (request.method === 'organization.paths') {
+        const input = request.params.input as string; inputs.push(input);
+        if (input === './oka') { pending = { socket, id: request.id }; return; }
+        respond(socket, request.id, { path: input, isDirectory: false, entries: [] });
+      }
     });
     const tui = terminalClient(mock.path, mock.directory, { cols: 80, rows: 24 });
     try {
       await tui.visible('Root'); tui.keys(view === 'chat' ? 'c' : '\r'); await tui.visible(view === 'chat' ? 'Chat · Root' : 'Prompt · Root');
       tui.keys('./ok'); await waitFor(() => inputs.includes('./ok')); await tui.visible('No matching paths');
-      tui.keys('a'); await new Promise(resolve => setTimeout(resolve, 25));
+      tui.keys('a'); await waitFor(() => !!pending);
       expect(tui.screen()).not.toContain('Loading paths');
-      await waitFor(() => inputs.includes('./oka')); await tui.visible('No matching paths');
-      tui.keys(' prose'); await new Promise(resolve => setTimeout(resolve, 40));
+      tui.keys(' prose'); await waitFor(() => tui.screen().includes('./oka prose'));
       expect(tui.screen()).not.toContain('Loading paths');
-      expect(tui.screen()).toContain('./oka prose');
+      respond(pending!.socket, pending!.id, { path: './oka', isDirectory: false, entries: [{ name: 'okay.txt', path: '/recipient/okay.txt', kind: 'file' }] });
       await new Promise(resolve => setTimeout(resolve, 100));
+      expect(tui.screen()).toContain('./oka prose');
+      expect(tui.screen()).not.toContain('okay.txt');
       expect(inputs).toEqual(['./ok', './oka']);
     } finally { await tui.close(); await mock.close(); }
   });
