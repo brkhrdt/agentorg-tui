@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { UI } from '../src/ui.js';
 import { ComposeCompletionController, composeWindow } from '../src/compose-completion.js';
 
-// Invoke the real refresh state transition, then capture each candidate panel frame with real Blessed widgets.
+// Invoke the production refresh state transition and record rows/styles from real Blessed panel widgets (not terminal output).
 test('path refinement paints the retained selected candidate throughout the debounce', async () => {
   vi.useFakeTimers();
   const input = new PassThrough(), output = new PassThrough();
@@ -47,11 +47,15 @@ test('path refinement paints the retained selected candidate throughout the debo
     // The composer redraws immediately after refresh, before the 75ms lookup debounce fires.
     ui.draw();
     const refinedFrame = frames.at(-1);
-    expect(refinedFrame?.rows).toEqual(['› foobar.txt  [file]', '  food.txt  [file]']);
+    expect(refinedFrame?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]']);
+    expect(refinedFrame?.selected).toBe(1);
     expect(refinedFrame?.selectedText).toBe('› food.txt  [file]');
     expect(refinedFrame?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
     await vi.advanceTimersByTimeAsync(75);
     expect(ui.composeInFlight).toBe(true);
+    ui.draw(); // Lookup has begun but response is deliberately held.
+    expect(frames.at(-1)?.rows).toEqual(['  foobar.txt  [file]', '› food.txt  [file]']);
+    expect(frames.at(-1)?.selectedStyle).toEqual({ bg: 'blue', fg: 'white', bold: true });
   } finally {
     resolveLookup({ entries: [], isDirectory: false });
     screen.destroy(); input.destroy(); output.destroy(); vi.useRealTimers();
