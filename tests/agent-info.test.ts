@@ -256,15 +256,18 @@ test('equivalent namespace roots keep a separate exact control when another agen
     expect(section.equivalentSubtreePath).toBe(rootPath);
     const rootRows = section.nodes.filter(node => node.path === rootPath);
     expect(rootRows).toHaveLength(1);
-    expect(rootRows[0]!.kind).toBe('field');
+    expect(rootRows[0]!.kind).toBe('group');
+    expect(rootRows[0]!.renderable).toBe(true);
     expect(section.exactValuePaths).toContain(rootPath);
     const rowScope = agentInfoPickerRowScope(section, rootRows[0]!);
     expect(rowScope).toBe('exact');
     expect(agentInfoPickerRowSuffix(section, rootRows[0]!)).toBe(' (exact)');
     const hidden = { path: rootPath, scope: rowScope, visible: false };
-    const exactOn = toggleAgentInfoPathRule(rootPath, rowScope, [hidden], 'none');
+    const alias = { path: rootPath, scope: 'subtree' as const, visible: false };
+    const exactOn = toggleAgentInfoPathRule(rootPath, rowScope, [alias, hidden, hidden], 'none');
     expect(exactOn).toContainEqual({ path: rootPath, scope: 'exact', visible: true });
-    expect(exactOn).not.toContainEqual({ path: rootPath, scope: 'exact', visible: false });
+    expect(exactOn.filter(rule => rule.path === rootPath && rule.scope === 'exact')).toHaveLength(1);
+    expect(exactOn).toContainEqual(alias);
     expect(agentInfoRuleState(rootPath, exactOn, [], category.id)).toBe(true);
   }
   const scalarOnly = agentInfoPickerSections(agentInfoCatalog([agent('scalar-only', null, { settings: { extensions: { comet: 'root-scalar' } } })]))

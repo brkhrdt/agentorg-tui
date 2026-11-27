@@ -128,10 +128,7 @@ export function agentInfoPickerSections(nodes: readonly AgentInfoCatalogNode[]):
       ? category.scopePath : undefined;
     const rootNode = equivalentSubtreePath ? categoryNodes.find(node => node.path === equivalentSubtreePath && node.kind === 'group') : undefined;
     const exactValuePath = rootNode?.renderable ? rootNode.path : undefined;
-    const sectionNodes = categoryNodes.flatMap(node => {
-      if (node.path === equivalentSubtreePath && node.kind === 'group') return exactValuePath ? [{ ...node, kind: 'field' as const }] : [];
-      return [node];
-    });
+    const sectionNodes = categoryNodes.filter(node => !(node.path === equivalentSubtreePath && node.kind === 'group' && !exactValuePath));
     const paths = categoryNodes.map(node => agentInfoPathParts(node.path));
     let common: string[] = [];
     if (paths.length) {
