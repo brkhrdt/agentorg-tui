@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerSections, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoPickerSections, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -228,6 +228,14 @@ test('picker sections are contiguous by category and collapse only exact categor
   expect(oddLabel).toContain('odd／name');
   expect(oddLabel).not.toContain('/');
   expect(oddLabel).not.toContain('\n');
+  const dangerousFields = Object.fromEntries([['constructor', 'constructor-value'], ['__proto__', 'proto-value']]);
+  const dangerous = agent('dangerous', null, { settings: { extensions: { invented_extension: dangerousFields } } });
+  const dangerousNodes = agentInfoCatalog([dangerous]);
+  const dangerousSection = agentInfoPickerSections(dangerousNodes).find(item => item.category.id === extension.category.id)!;
+  for (const key of ['constructor', '__proto__']) {
+    const node = dangerousSection.nodes.find(candidate => candidate.path.endsWith(`/${key}`))!;
+    expect(agentInfoPickerRelativeLabels(dangerousSection, node)).toEqual([key]);
+  }
   const future = sections.find(section => section.category.id === agentInfoCategoryForParts(['futureAgentInfo']).id)!;
   const futureField = future.nodes.find(node => node.path.endsWith('/nested/future'))!;
   expect(agentInfoPickerRelativeLabels(future, futureField)).toEqual(['nested', 'future']);
@@ -235,6 +243,38 @@ test('picker sections are contiguous by category and collapse only exact categor
   const rootValue = agentInfoPickerSections(agentInfoCatalog([agent('scalar', null, { futureScalar: 'value' })]))
     .find(section => section.category.id === agentInfoCategoryForParts(['futureScalar']).id)!;
   expect(agentInfoPickerRelativeLabels(rootValue, rootValue.nodes.find(node => node.path === '/futureScalar')!)).toEqual(['futureScalar']);
+  expect(rootValue.nodes.some(node => node.path === '/futureScalar')).toBe(true);
+});
+
+test('equivalent namespace roots keep a separate exact control when another agent has a renderable root value', () => {
+  const populated = agent('populated', null, { settings: { extensions: { comet: { nested: { value: 'child' } } } } });
+  const rootPath = '/settings/extensions/comet';
+  const category = agentInfoCategoryForParts(['settings', 'extensions', 'comet']);
+  for (const value of [{}, 'root-scalar', []]) {
+    const nodes = agentInfoCatalog([populated, agent('root-value', null, { settings: { extensions: { comet: value } } })]);
+    const section = agentInfoPickerSections(nodes).find(item => item.category.id === category.id)!;
+    expect(section.equivalentSubtreePath).toBe(rootPath);
+    const rootRows = section.nodes.filter(node => node.path === rootPath);
+    expect(rootRows).toHaveLength(1);
+    expect(rootRows[0]!.kind).toBe('field');
+    expect(section.exactValuePaths).toContain(rootPath);
+    const rowScope = agentInfoPickerRowScope(section, rootRows[0]!);
+    expect(rowScope).toBe('exact');
+    expect(agentInfoPickerRowSuffix(section, rootRows[0]!)).toBe(' (exact)');
+    const hidden = { path: rootPath, scope: rowScope, visible: false };
+    const exactOn = toggleAgentInfoPathRule(rootPath, rowScope, [hidden], 'none');
+    expect(exactOn).toContainEqual({ path: rootPath, scope: 'exact', visible: true });
+    expect(exactOn).not.toContainEqual({ path: rootPath, scope: 'exact', visible: false });
+    expect(agentInfoRuleState(rootPath, exactOn, [], category.id)).toBe(true);
+  }
+  const scalarOnly = agentInfoPickerSections(agentInfoCatalog([agent('scalar-only', null, { settings: { extensions: { comet: 'root-scalar' } } })]))
+    .find(section => section.category.id === category.id)!;
+  expect(scalarOnly.nodes.some(node => node.path === rootPath && node.kind === 'field')).toBe(true);
+  const metadata = agentInfoCategoryForParts(['metadata']);
+  const noMetadataNodes = agentInfoCatalog([agent('no-metadata')]);
+  const metadataSection = agentInfoPickerSections(noMetadataNodes).find(section => section.category.id === metadata.id)!;
+  expect(metadataSection.equivalentSubtreePath).toBe('/metadata');
+  expect(agentInfoCategoryState(metadata, noMetadataNodes, [{ path: '/metadata', scope: 'subtree', visible: true }])).toBe('all');
 });
 
 test('category All replaces only an equivalent legacy subtree baseline', () => {
@@ -246,20 +286,36 @@ test('category All replaces only an equivalent legacy subtree baseline', () => {
   const exception = { path: `${aliasPath}/nested/flag`, scope: 'exact' as const, visible: false };
   const descendant = { path: `${aliasPath}/nested`, scope: 'subtree' as const, visible: true };
   const legacy = { path: aliasPath, scope: 'subtree' as const, visible: true };
-  const rules = [legacy, descendant, exception];
+  const broader = { path: '/settings/extensions', scope: 'subtree' as const, visible: true };
+  const ancestor = { path: '/settings', scope: 'subtree' as const, visible: false };
+  const rules = [broader, ancestor, legacy, descendant, exception];
   expect(section.nodes.some(node => node.path === `${aliasPath}/nested`)).toBe(true);
   expect(rules).toContainEqual(legacy); // Merely opening the picker does not migrate stored rules.
   expect(agentInfoCategoryState(category, nodes, rules)).toBe('mixed');
   const off = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, rules, 'mixed');
   expect(off).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: false });
+  expect(off).toContainEqual({ path: aliasPath, scope: 'subtree', visible: false });
+  expect(off).toContainEqual(broader);
+  expect(off).toContainEqual(ancestor);
   expect(off).not.toContainEqual(legacy);
   expect(off).toContainEqual(descendant);
   expect(off).toContainEqual(exception);
   expect(agentInfoCategoryState(category, nodes, off)).toBe('mixed');
   const on = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, off, 'mixed');
   expect(on).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: true });
+  expect(on).toContainEqual({ path: aliasPath, scope: 'subtree', visible: true });
+  expect(on).toContainEqual(broader);
+  expect(on).toContainEqual(ancestor);
   expect(on).toContainEqual(descendant);
   expect(on).toContainEqual(exception);
+  const broadOnly = [broader, ancestor, exception];
+  expect(agentInfoCategoryState(category, nodes, broadOnly)).toBe('mixed');
+  const broadOnlyOff = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnly, 'mixed');
+  expect(broadOnlyOff).toContainEqual({ path: aliasPath, scope: 'subtree', visible: false });
+  expect(agentInfoCategoryState(category, nodes, broadOnlyOff)).toBe('none');
+  const broadOnlyOn = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnlyOff, 'none');
+  expect(broadOnlyOn).toContainEqual({ path: aliasPath, scope: 'subtree', visible: true });
+  expect(agentInfoCategoryState(category, nodes, broadOnlyOn)).toBe('mixed');
 });
 
 test('display-label collisions retain separate category identities and summary groups', () => {

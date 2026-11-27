@@ -94,14 +94,11 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     return row < 0 ? '' : lines[row] ?? '';
   };
   const selectedLine = (label: string) => selectedRowText().includes(label);
-  const selectRow = async (label: string) => {
-    for (const key of ['\x1b[A', '\x1b[B']) {
-      for (let i = 0; i < 100 && !selectedLine(label); i++) {
-        const before = selectedRowText();
-        client.keys(key);
-        await waitFor(() => selectedRowText() !== before, 100).catch(() => {});
-      }
-      if (selectedLine(label)) return;
+  const selectRowBelowCurrent = async (label: string) => {
+    for (let i = 0; i < 100 && !selectedLine(label); i++) {
+      const before = selectedRowText();
+      client.keys('\u001b[B');
+      await waitFor(() => selectedRowText() !== before, 100).catch(() => {});
     }
     expect(selectedLine(label), `selected row: ${label}\n${client.diagnostics()}`).toBe(true);
   };
@@ -114,7 +111,6 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     catch { throw new Error(`Agent Info did not open after selected root row was ready:\n${client.diagnostics()}`); }
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('All · OVERVIEW');
-    await client.visible('All · EXTENSION · invented_extension');
     await waitFor(() => selectedLine('All · OVERVIEW'));
     const firstAll = selectedRowText();
     client.keys('\u001b[B');
@@ -126,14 +122,15 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     client.keys('?'); await client.visible('Keys · agent-info-fields');
     client.keys('\u001b[B'); await client.visible('Keys · agent-info-fields');
     client.keys('\x1b'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    await selectRow('All · EXTENSION · invented_extension');
+    await selectRowBelowCurrent('All · EXTENSION · invented_extension');
+    expect(selectedLine('All · EXTENSION · invented_extension')).toBe(true);
     client.keys(' ');
     await waitFor(() => selectedLine('[x] All · EXTENSION · invented_extension'));
     client.keys('s'); await client.visible('Agent info · root');
     await client.visible('fixture-secret');
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await waitFor(() => selectedLine('All · OVERVIEW'));
-    await selectRow('All · EXTENSION · invented_extension');
+    await selectRowBelowCurrent('All · EXTENSION · invented_extension');
     expect(selectedLine('[x] All · EXTENSION · invented_extension')).toBe(true);
     client.keys('\x1b'); await client.visible('Agent info · root');
     client.keys('\x1b'); await client.visible('Agent actions · root');

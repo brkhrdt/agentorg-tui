@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerSections, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoRuleState, agentInfoPickerSections, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -224,7 +224,7 @@ export class UI {
   private infoDraft: AgentInfoRule[] = [];
   private infoPickerDefaults: string[] = [];
   private infoPickerIndices: number[] = [];
-  private infoPickerOptions: ({ kind: 'field'; path: string } | { kind: 'category'; categoryId: string })[] = [];
+  private infoPickerOptions: ({ kind: 'field'; path: string; scope?: 'exact' | 'subtree' } | { kind: 'category'; categoryId: string })[] = [];
   private infoPickerNodes: AgentInfoCatalogNode[] = [];
   private infoPickerReturn: 'agent-info' | 'view' = 'agent-info';
   private infoPickerReturnIndex = 0;
@@ -1277,13 +1277,11 @@ export class UI {
     const node = this.infoPickerNodes.find(candidate => candidate.path === option.path);
     if (!node) return;
     this.infoPickerSelectedPath = node.path;
-    const scope = node.kind === 'group' ? 'subtree' : 'exact';
-    const state = this.infoPickerGroupState(node);
-    const rule: AgentInfoRule = { path: node.path, scope, visible: agentInfoNextRuleVisibility(scope, node.path, this.infoDraft, state) };
-    const retained = this.infoDraft.filter(existing => node.kind === 'group'
-      ? !(existing.path === node.path && existing.scope === 'subtree')
-      : !(existing.path === node.path && existing.scope === 'exact'));
-    this.infoDraft = [...retained, rule];
+    const scope = option.scope ?? (node.kind === 'group' ? 'subtree' : 'exact');
+    const state = scope === 'exact' && node.kind === 'group'
+      ? (agentInfoRuleState(node.path, this.infoDraft, this.infoPickerDefaults, node.category.id) ? 'all' : 'none')
+      : this.infoPickerGroupState(node);
+    this.infoDraft = toggleAgentInfoPathRule(node.path, scope, this.infoDraft, state);
     this.infoPickerKeepViewport = true;
     this.draw();
   }
@@ -2740,7 +2738,7 @@ export class UI {
       this.infoPickerIndices = []; this.infoPickerOptions = [];
       const rowKeys: string[] = [];
       const sections = agentInfoPickerSections(nodes);
-      const friendlyCoreLabels: Record<string, string> = { '/name': 'Name', '/id': 'Agent ID', '/parentId': 'Parent', '/state': 'Status', '/settings/model': 'Model', '/settings/harness': 'Harness', '/settings/provider': 'Provider', '/settings/cwd': 'Working directory', '/sessionId': 'Session ID', '/generation': 'Generation' };
+      const friendlyCoreLabels = new Map<string, string>([['/name', 'Name'], ['/id', 'Agent ID'], ['/parentId', 'Parent'], ['/state', 'Status'], ['/settings/model', 'Model'], ['/settings/harness', 'Harness'], ['/settings/provider', 'Provider'], ['/settings/cwd', 'Working directory'], ['/sessionId', 'Session ID'], ['/generation', 'Generation']]);
       for (const section of sections) {
         const { category } = section;
         fieldRows.push(`── ${clean(category.label).replace(/[\r\n]/g, ' ')} ──`);
@@ -2752,15 +2750,20 @@ export class UI {
         fieldRows.push(`[${categoryChecked}] All · ${clean(category.label).replace(/[\r\n]/g, ' ')}`);
         rowKeys.push(`category:${category.id}`);
         for (const node of section.nodes) {
+          const rowScope = agentInfoPickerRowScope(section, node);
+          const exactValue = rowScope === 'exact' && node.kind === 'group';
           this.infoPickerIndices.push(fieldRows.length);
-          this.infoPickerOptions.push({ kind: 'field', path: node.path });
-          const state = this.infoPickerGroupState(node);
+          this.infoPickerOptions.push({ kind: 'field', path: node.path, scope: rowScope });
+          const state = exactValue
+            ? (agentInfoRuleState(node.path, this.infoDraft, this.infoPickerDefaults, node.category.id) ? 'all' : 'none')
+            : this.infoPickerGroupState(node);
           const checked = state === 'all' ? 'x' : state === 'mixed' ? '~' : ' ';
-          const relativeLabels = friendlyCoreLabels[node.path]
-            ? [friendlyCoreLabels[node.path]!]
+          const relativeLabels = friendlyCoreLabels.get(node.path)
+            ? [friendlyCoreLabels.get(node.path)!]
             : agentInfoPickerRelativeLabels(section, node);
-          const title = clean(`${relativeLabels.join(' · ')}${node.kind === 'group' ? ' (all)' : ''}`).replace(/[\r\n]/g, ' ');
-          fieldRows.push(`[${checked}] ${title}`); rowKeys.push(node.path);
+          const suffix = agentInfoPickerRowSuffix(section, node);
+          const title = clean(`${relativeLabels.join(' · ')}${suffix}`).replace(/[\r\n]/g, ' ');
+          fieldRows.push(`[${checked}] ${title}`); rowKeys.push(exactValue ? `exact:${node.path}` : node.path);
         }
       }
       if (this.infoPickerRendered && !structureChanged && this.infoPickerRenderedRows.length === fieldRows.length) {
