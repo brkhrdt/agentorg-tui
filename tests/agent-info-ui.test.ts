@@ -115,6 +115,14 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('All · OVERVIEW');
     await client.visible('All · EXTENSION · invented_extension');
+    await waitFor(() => selectedLine('All · OVERVIEW'));
+    const firstAll = selectedRowText();
+    client.keys('\u001b[B');
+    await waitFor(() => selectedRowText() !== firstAll);
+    expect(selectedRowText()).not.toContain('──');
+    expect(selectedRowText()).not.toContain('All ·');
+    client.keys('\x1b[A');
+    await waitFor(() => selectedLine('All · OVERVIEW'));
     client.keys('?'); await client.visible('Keys · agent-info-fields');
     client.keys('\u001b[B'); await client.visible('Keys · agent-info-fields');
     client.keys('\x1b'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
@@ -124,6 +132,7 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     client.keys('s'); await client.visible('Agent info · root');
     await client.visible('fixture-secret');
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
+    await waitFor(() => selectedLine('All · OVERVIEW'));
     await selectRow('All · EXTENSION · invented_extension');
     expect(selectedLine('[x] All · EXTENSION · invented_extension')).toBe(true);
     client.keys('\x1b'); await client.visible('Agent info · root');
@@ -134,6 +143,7 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     client.keys('a'); await client.visible('Agent actions · second');
     client.keys('i'); await client.visible('Agent info · second');
     await client.visible('second-existing-secret');
+    expect(client.screen()).not.toContain('second-only-secret');
     second = { ...second, revision: second.revision + 1, settings: { ...second.settings, extensions: { invented_extension: { existingField: 'second-existing-secret', futureField: 'second-only-secret' } } } };
     for (const socket of mock.sockets) send(socket, event(++seq, 'agent.modified', second, { agentId: 'second', generation: second.generation }));
     await client.visible('second-only-secret');

@@ -58,27 +58,30 @@ export const agentInfoFields = (agent: Agent): { path: string; label: string }[]
   for (const [key, value] of Object.entries(agent)) visit(value, [key]);
   return result;
 };
-export interface AgentInfoCategory { id: string; label: string }
+export interface AgentInfoCategory { id: string; label: string; scopePath?: string }
 export function agentInfoCategoryForParts(parts: readonly string[]): AgentInfoCategory {
   const root = parts[0] ?? '';
   const field = parts[1] ?? '';
   if (root === 'settings') {
-    if (field === 'cwd') return { id: 'workspace', label: 'WORKSPACE' };
-    if (field === 'extensions' && parts[2]) return { id: `extension:${agentInfoPath(parts.slice(0, 3))}`, label: `EXTENSION · ${parts[2]}` };
+    if (field === 'cwd') return { id: 'workspace', label: 'WORKSPACE', scopePath: agentInfoPath(parts.slice(0, 2)) };
+    if (field === 'extensions' && parts[2]) { const scopePath = agentInfoPath(parts.slice(0, 3)); return { id: `extension:${scopePath}`, label: `EXTENSION · ${parts[2]}`, scopePath }; }
     if (field === 'extensions') return { id: 'extensions', label: 'EXTENSIONS' };
     if (['model', 'harness', 'provider'].includes(field) || parts.length === 1) return { id: 'overview', label: 'OVERVIEW' };
     return { id: 'harness-settings', label: 'HARNESS SETTINGS' };
   }
   if (['name', 'id', 'parentId', 'state'].includes(root)) return { id: 'overview', label: 'OVERVIEW' };
   if (['sessionId', 'sessionNumber', 'generation'].includes(root)) return { id: 'session', label: 'SESSION' };
-  if (root === 'metadata') return { id: 'metadata', label: 'METADATA / PLUGIN STATE' };
+  if (root === 'metadata') return { id: 'metadata', label: 'METADATA / PLUGIN STATE', scopePath: agentInfoPath([root]) };
   const coreSection = sections.find(([ , , fields ]) => fields.some(([key]) => key === root));
   if (coreSection) return { id: `core:${coreSection[1]}`, label: coreSection[0] };
-  return { id: `agent-field:${agentInfoPath([root])}`, label: `PLUGIN · ${root}` };
+  const scopePath = agentInfoPath([root]);
+  return { id: `agent-field:${scopePath}`, label: `PLUGIN · ${root}`, scopePath };
+}
+function agentInfoPathParts(path: string): string[] {
+  return path.split('/').slice(1).map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
 }
 export function agentInfoCategoryForPath(path: string): AgentInfoCategory {
-  const parts = path.split('/').slice(1).map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
-  return agentInfoCategoryForParts(parts);
+  return agentInfoCategoryForParts(agentInfoPathParts(path));
 }
 export function agentInfoCategories(nodes: readonly AgentInfoCatalogNode[] = []): AgentInfoCategory[] {
   const defaults = [['name'], ['settings', 'cwd'], ['sessionId'], ['revision'], ['settings', 'env'], ['metadata'], ['settings', 'extensions']]
@@ -109,6 +112,48 @@ export function agentInfoCatalog(agents: Iterable<Agent>): AgentInfoCatalogNode[
   for (const agent of agents) for (const [key, value] of Object.entries(agent)) visit(value, [key]);
   return [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
+export interface AgentInfoPickerSection {
+  category: AgentInfoCategory;
+  nodes: AgentInfoCatalogNode[];
+  equivalentSubtreePath?: string;
+  relativeRootPath?: string;
+}
+export function agentInfoPickerSections(nodes: readonly AgentInfoCatalogNode[]): AgentInfoPickerSection[] {
+  return agentInfoCategories(nodes).map(category => {
+    const categoryNodes = nodes.filter(node => node.category.id === category.id);
+    const scopeNodes = category.scopePath ? nodes.filter(node => node.path === category.scopePath || node.path.startsWith(`${category.scopePath}/`)) : [];
+    const selectableScopeNodes = scopeNodes.filter(node => node.kind === 'field' || node.renderable === true);
+    const equivalentSubtreePath = category.scopePath && selectableScopeNodes.length > 0 && selectableScopeNodes.every(node => node.category.id === category.id)
+      ? category.scopePath : undefined;
+    const paths = categoryNodes.map(node => agentInfoPathParts(node.path));
+    let common: string[] = [];
+    if (paths.length) {
+      const shortest = Math.min(...paths.map(parts => parts.length));
+      while (common.length < shortest && paths.every(parts => parts[common.length] === paths[0]![common.length])) common.push(paths[0]![common.length]!);
+    }
+    let relativeRootPath = equivalentSubtreePath;
+    if (!relativeRootPath && common.length) {
+      const commonPath = agentInfoPath(common);
+      const commonNode = nodes.find(node => node.path === commonPath);
+      relativeRootPath = commonNode?.kind === 'group' ? commonPath : agentInfoPath(common.slice(0, -1));
+    }
+    return {
+      category,
+      nodes: categoryNodes.filter(node => !(node.kind === 'group' && node.path === equivalentSubtreePath)),
+      ...(equivalentSubtreePath ? { equivalentSubtreePath } : {}),
+      ...(relativeRootPath ? { relativeRootPath } : {}),
+    };
+  });
+}
+export function agentInfoPickerRelativeParts(section: AgentInfoPickerSection, node: AgentInfoCatalogNode): string[] {
+  const parts = agentInfoPathParts(node.path);
+  const root = section.relativeRootPath ? agentInfoPathParts(section.relativeRootPath) : [];
+  const relative = root.length && root.every((part, index) => parts[index] === part) ? parts.slice(root.length) : parts.slice(-1);
+  return relative.length ? relative : parts.slice(-1);
+}
+export function agentInfoPickerRelativeLabels(section: AgentInfoPickerSection, node: AgentInfoCatalogNode, friendlyLabels: Readonly<Record<string, string>> = {}): string[] {
+  return agentInfoPickerRelativeParts(section, node).map(part => clean(friendlyLabels[part] ?? keyLabel(part)).replace(/\//g, '／').replace(/[\r\n]/g, ' '));
+}
 export interface AgentInfoRule { path: string; scope: 'exact' | 'subtree' | 'category'; visible: boolean; categoryId?: string }
 /** Legacy strings were exact paths; never infer wildcard semantics from their spelling. */
 export function normalizeAgentInfoRules(value: readonly (string | AgentInfoRule)[]): AgentInfoRule[] {
@@ -122,6 +167,14 @@ export function agentInfoNextRuleVisibility(scope: AgentInfoRule['scope'], path:
     .find(rule => rule.scope === scope && (scope === 'category' ? rule.categoryId === categoryId : rule.path === path));
   if (existing) return !existing.visible;
   return currentState !== 'all';
+}
+export function toggleAgentInfoCategoryRule(categoryId: string, equivalentSubtreePath: string | undefined, rules: readonly AgentInfoRule[], currentState: 'all' | 'none' | 'mixed'): AgentInfoRule[] {
+  const alias = equivalentSubtreePath ? [...rules].reverse().find(rule => rule.scope === 'subtree' && rule.path === equivalentSubtreePath) : undefined;
+  const category = [...rules].reverse().find(rule => rule.scope === 'category' && rule.categoryId === categoryId);
+  const baseline = alias ?? category;
+  const visible = baseline ? !baseline.visible : currentState !== 'all';
+  return [...rules.filter(rule => !(rule.scope === 'category' && rule.categoryId === categoryId)
+    && !(equivalentSubtreePath && rule.scope === 'subtree' && rule.path === equivalentSubtreePath)), { path: '', scope: 'category', categoryId, visible }];
 }
 export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = [], categoryId = agentInfoCategoryForPath(path).id): boolean {
   let best = -1, bestScope = -1;

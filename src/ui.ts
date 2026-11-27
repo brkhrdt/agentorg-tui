@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoNextRuleVisibility, agentInfoSectionRunKey, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerSections, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -1267,9 +1267,10 @@ export class UI {
       const categoryId = option.categoryId;
       const categoryState = agentInfoCategories(this.infoPickerNodes).find(category => category.id === categoryId);
       if (!categoryState) return;
+      const section = agentInfoPickerSections(this.infoPickerNodes).find(candidate => candidate.category.id === categoryId);
+      if (!section) return;
       const state = agentInfoCategoryState(categoryState, this.infoPickerNodes, this.infoDraft, this.infoPickerDefaults);
-      const visible = agentInfoNextRuleVisibility('category', '', this.infoDraft, state, categoryId);
-      this.infoDraft = [...this.infoDraft.filter(rule => rule.scope !== 'category' || rule.categoryId !== categoryId), { path: '', scope: 'category', categoryId, visible }];
+      this.infoDraft = toggleAgentInfoCategoryRule(categoryId, section.equivalentSubtreePath, this.infoDraft, state);
       this.infoPickerSelectedPath = `category:${categoryId}`;
       this.infoPickerKeepViewport = true; this.draw(); return;
     }
@@ -1298,7 +1299,8 @@ export class UI {
     this.infoPickerDefaults = this.settings.agentInfoDefaultsEnabled ? defaultAgentInfoFields().map(rule => rule.path) : [];
     this.infoPickerNodes = agentInfoCatalog(this.session.store.agents.values());
     this.infoPickerRendered = false;
-    this.infoPickerSelectedPath = this.infoPickerNodes.find(node => node.path === '/name')?.path ?? this.infoPickerNodes[0]?.path ?? '';
+    const firstCategory = agentInfoCategories(this.infoPickerNodes)[0];
+    this.infoPickerSelectedPath = firstCategory ? `category:${firstCategory.id}` : this.infoPickerNodes[0]?.path ?? '';
     this.menuIndex = 0;
     this.setView('agent-info-fields'); this.draw();
   }
@@ -2736,35 +2738,30 @@ export class UI {
       this.updating = true;
       const fieldRows: string[] = [];
       this.infoPickerIndices = []; this.infoPickerOptions = [];
-      let previousGroup = '';
-      const groupRuns = new Map<string, number>();
       const rowKeys: string[] = [];
-      const categories = agentInfoCategories(nodes);
-      fieldRows.push('── SUMMARY CATEGORIES ──'); rowKeys.push('header:summary-categories');
-      for (const category of categories) {
+      const sections = agentInfoPickerSections(nodes);
+      const friendlyCoreLabels: Record<string, string> = { '/name': 'Name', '/id': 'Agent ID', '/parentId': 'Parent', '/state': 'Status', '/settings/model': 'Model', '/settings/harness': 'Harness', '/settings/provider': 'Provider', '/settings/cwd': 'Working directory', '/sessionId': 'Session ID', '/generation': 'Generation' };
+      for (const section of sections) {
+        const { category } = section;
+        fieldRows.push(`── ${clean(category.label).replace(/[\r\n]/g, ' ')} ──`);
+        rowKeys.push(agentInfoSectionRunKey(category.id, 1));
         this.infoPickerIndices.push(fieldRows.length);
         this.infoPickerOptions.push({ kind: 'category', categoryId: category.id });
-        const state = agentInfoCategoryState(category, nodes, this.infoDraft, this.infoPickerDefaults);
-        const checked = state === 'all' ? 'x' : state === 'mixed' ? '~' : ' ';
-        fieldRows.push(`[${checked}] All · ${clean(category.label).replace(/[\r\n]/g, ' ')}`);
+        const categoryState = agentInfoCategoryState(category, nodes, this.infoDraft, this.infoPickerDefaults);
+        const categoryChecked = categoryState === 'all' ? 'x' : categoryState === 'mixed' ? '~' : ' ';
+        fieldRows.push(`[${categoryChecked}] All · ${clean(category.label).replace(/[\r\n]/g, ' ')}`);
         rowKeys.push(`category:${category.id}`);
-      }
-      for (const node of nodes) {
-        const bits = node.path.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
-        const category = node.category;
-        if (category.id !== previousGroup) {
-          const run = (groupRuns.get(category.id) ?? 0) + 1; groupRuns.set(category.id, run);
-          fieldRows.push(`── ${clean(category.label).replace(/[\r\n]/g, ' ')} ──`); rowKeys.push(agentInfoSectionRunKey(category.id, run)); previousGroup = category.id;
+        for (const node of section.nodes) {
+          this.infoPickerIndices.push(fieldRows.length);
+          this.infoPickerOptions.push({ kind: 'field', path: node.path });
+          const state = this.infoPickerGroupState(node);
+          const checked = state === 'all' ? 'x' : state === 'mixed' ? '~' : ' ';
+          const relativeLabels = friendlyCoreLabels[node.path]
+            ? [friendlyCoreLabels[node.path]!]
+            : agentInfoPickerRelativeLabels(section, node);
+          const title = clean(`${relativeLabels.join(' · ')}${node.kind === 'group' ? ' (all)' : ''}`).replace(/[\r\n]/g, ' ');
+          fieldRows.push(`[${checked}] ${title}`); rowKeys.push(node.path);
         }
-        this.infoPickerIndices.push(fieldRows.length);
-        this.infoPickerOptions.push({ kind: 'field', path: node.path });
-        const state = this.infoPickerGroupState(node);
-        const checked = state === 'all' ? 'x' : state === 'mixed' ? '~' : ' ';
-        const friendlyMap: Record<string, string> = { name: 'Name', id: 'Agent ID', parentId: 'Parent', state: 'Status', model: 'Model', harness: 'Harness', provider: 'Provider', cwd: 'Working directory', sessionId: 'Session ID', generation: 'Generation' };
-        const partsLabel = node.label.split(' · ');
-        const friendlyLeaf = friendlyMap[bits.at(-1) ?? ''] ?? partsLabel.at(-1) ?? node.label;
-        const title = clean(`${partsLabel.slice(0, -1).join(' · ')}${partsLabel.length > 1 ? ' · ' : ''}${friendlyLeaf}${node.kind === 'group' ? ' (all)' : ''}`).replace(/[\r\n]/g, ' ');
-        fieldRows.push(`[${checked}] ${title}`); rowKeys.push(node.path);
       }
       if (this.infoPickerRendered && !structureChanged && this.infoPickerRenderedRows.length === fieldRows.length) {
         for (let i = 0; i < fieldRows.length; i++) if (this.infoPickerRenderedRows[i] !== fieldRows[i]) this.menu.setItem(this.menu.getItem(i), fieldRows[i]!);
