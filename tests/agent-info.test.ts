@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { MAX_AGENT_INFO_PATH_LENGTH } from '../src/agent-info-settings.js';
+import type { Agent } from '../src/protocol.js';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
@@ -318,7 +319,7 @@ test('category rules override only broader subtree ancestors, not aliases or des
   expect(agentInfoRuleState('/settings/extensions/other/nested/value', [broader, categoryOff], [], sibling.id, sibling.scopePath)).toBe(true);
 });
 
-test('category All replaces only an equivalent legacy subtree baseline', () => {
+test('category All derives from displayed state and clears category-owned path overrides', () => {
   const record = agent('root', null, { settings: { extensions: { comet: { nested: { flag: 'one', other: 'two' } } } } });
   const nodes = agentInfoCatalog([record]);
   const category = agentInfoCategoryForParts(['settings', 'extensions', 'comet']);
@@ -333,22 +334,21 @@ test('category All replaces only an equivalent legacy subtree baseline', () => {
   expect(section.nodes.some(node => node.path === `${aliasPath}/nested`)).toBe(true);
   expect(rules).toContainEqual(legacy); // Merely opening the picker does not migrate stored rules.
   expect(agentInfoCategoryState(category, nodes, rules)).toBe('mixed');
-  const off = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, rules, 'mixed');
-  expect(off).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: false });
-  expect(off.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
-  expect(off).toContainEqual(broader);
-  expect(off).toContainEqual(ancestor);
-  expect(off).not.toContainEqual(legacy);
-  expect(off).toContainEqual(descendant);
-  expect(off).toContainEqual(exception);
-  expect(agentInfoCategoryState(category, nodes, off)).toBe('mixed');
-  const on = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, off, 'mixed');
-  expect(on).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: true });
-  expect(on.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
-  expect(on).toContainEqual(broader);
-  expect(on).toContainEqual(ancestor);
-  expect(on).toContainEqual(descendant);
-  expect(on).toContainEqual(exception);
+  const allOn = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, rules, 'mixed');
+  expect(allOn).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: true });
+  expect(allOn.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
+  expect(allOn).toContainEqual(broader);
+  expect(allOn).toContainEqual(ancestor);
+  expect(allOn).not.toContainEqual(legacy);
+  expect(allOn).not.toContainEqual(descendant);
+  expect(allOn).not.toContainEqual(exception);
+  expect(agentInfoCategoryState(category, nodes, allOn)).toBe('all');
+  const allOff = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, allOn, 'all');
+  expect(allOff).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: false });
+  expect(allOff).toContainEqual(broader);
+  expect(allOff).toContainEqual(ancestor);
+  expect(allOff.some(rule => rule.path === aliasPath && rule.scope === 'subtree')).toBe(false);
+  expect(agentInfoCategoryState(category, nodes, allOff)).toBe('none');
   for (const mixedBroadRules of [[broader, ancestor, exception], [ancestor, broader, exception]]) {
     expect(agentInfoCategoryState(category, nodes, mixedBroadRules)).toBe('mixed');
     const mixedToAll = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, mixedBroadRules, 'mixed');
@@ -367,6 +367,79 @@ test('category All replaces only an equivalent legacy subtree baseline', () => {
     expect(allToOff).toContainEqual(ancestor);
     expect(agentInfoCategoryState(category, nodes, allToOff)).toBe('none');
   }
+});
+
+test('category All normalizes aliases and local overrides, then resets exact and subtree edits', () => {
+  const record = agent('root', null, { settings: { extensions: { generic: { branch: { first: 'one', second: 'two' }, other: 'three' } } } });
+  const nodes = agentInfoCatalog([record]);
+  const category = agentInfoCategoryForParts(['settings', 'extensions', 'generic']);
+  const section = agentInfoPickerSections(nodes).find(item => item.category.id === category.id)!;
+  const root = section.equivalentSubtreePath!;
+  const branch = `${root}/branch`;
+  const first = `${branch}/first`;
+  const second = `${branch}/second`;
+  const other = `${root}/other`;
+  const future = `${root}/future/field`;
+  const sibling = agentInfoCategoryForParts(['settings', 'extensions', 'sibling']);
+  const broad = { path: '/settings/extensions', scope: 'subtree' as const, visible: true };
+  const alias = { path: root, scope: 'subtree' as const, visible: true };
+  const localSubtree = { path: branch, scope: 'subtree' as const, visible: false };
+  const exact = { path: first, scope: 'exact' as const, visible: true };
+  const categoryRule = { path: '', scope: 'category' as const, categoryId: category.id, visible: true };
+  const mixedRules = [broad, alias, localSubtree, exact, categoryRule];
+  expect(agentInfoCategoryState(category, nodes, mixedRules)).toBe('mixed');
+
+  const allOn = toggleAgentInfoCategoryRule(category.id, root, mixedRules, 'mixed');
+  expect(allOn).toContainEqual({ ...categoryRule, visible: true });
+  expect(allOn).toContainEqual(broad);
+  expect(allOn).not.toContainEqual(alias);
+  expect(allOn).not.toContainEqual(localSubtree);
+  expect(allOn).not.toContainEqual(exact);
+  expect(agentInfoCategoryState(category, nodes, allOn)).toBe('all');
+  expect(agentInfoRuleState(future, allOn, [], category.id, root)).toBe(true);
+  expect(agentInfoRuleState(`${sibling.scopePath}/future`, allOn, [], sibling.id, sibling.scopePath)).toBe(true);
+
+  const exactEdit = toggleAgentInfoPathRule(other, 'exact', allOn, 'all');
+  expect(agentInfoCategoryState(category, nodes, exactEdit)).toBe('mixed');
+  const exactReset = toggleAgentInfoCategoryRule(category.id, root, exactEdit, 'mixed');
+  expect(agentInfoCategoryState(category, nodes, exactReset)).toBe('all');
+  expect(exactReset.some(rule => rule.scope === 'exact' && rule.path === other)).toBe(false);
+
+  const subtreeEdit = toggleAgentInfoPathRule(branch, 'subtree', exactReset, 'all');
+  expect(agentInfoCategoryState(category, nodes, subtreeEdit)).toBe('mixed');
+  const subtreeReset = toggleAgentInfoCategoryRule(category.id, root, subtreeEdit, 'mixed');
+  expect(agentInfoCategoryState(category, nodes, subtreeReset)).toBe('all');
+  expect(subtreeReset.some(rule => rule.scope === 'subtree' && rule.path === branch)).toBe(false);
+
+  const allOff = toggleAgentInfoCategoryRule(category.id, root, subtreeReset, 'all');
+  expect(agentInfoCategoryState(category, nodes, allOff)).toBe('none');
+  expect(allOff).toContainEqual(broad);
+  expect(agentInfoRuleState(`${sibling.scopePath}/future`, allOff, [], sibling.id, sibling.scopePath)).toBe(true);
+  const noneToAll = toggleAgentInfoCategoryRule(category.id, root, allOff, 'none');
+  expect(agentInfoCategoryState(category, nodes, noneToAll)).toBe('all');
+});
+
+test('Overview All overrides a broad settings subtree at its visible root but preserves sibling categories', () => {
+  const settingsTree = agent('tree', null, { settings: { model: 'fixture', cwd: '/work', env: { VAR: 'value' } } });
+  const settingsScalar = { ...agent('scalar'), settings: 'settings-root-value' } as unknown as Agent;
+  const nodes = agentInfoCatalog([settingsTree, settingsScalar]);
+  const overview = agentInfoCategoryForParts(['settings']);
+  const workspace = agentInfoCategoryForParts(['settings', 'cwd']);
+  const harness = agentInfoCategoryForParts(['settings', 'env', 'VAR']);
+  const rootNode = nodes.find(node => node.path === '/settings')!;
+  expect(rootNode.category.id).toBe(overview.id);
+  expect(rootNode.kind).toBe('group');
+  expect(rootNode.renderable).toBe(true);
+
+  const broad = { path: '/settings', scope: 'subtree' as const, visible: true };
+  const categoryOn = { path: '', scope: 'category' as const, categoryId: overview.id, visible: true };
+  const allRules = [broad, categoryOn];
+  expect(agentInfoCategoryState(overview, nodes, allRules)).toBe('all');
+  const allOff = toggleAgentInfoCategoryRule(overview.id, undefined, allRules, 'all');
+  expect(allOff).toContainEqual(broad);
+  expect(agentInfoCategoryState(overview, nodes, allOff)).toBe('none');
+  expect(agentInfoRuleState('/settings/cwd', allOff, [], workspace.id, workspace.scopePath)).toBe(true);
+  expect(agentInfoRuleState('/settings/env/VAR', allOff, [], harness.id, harness.scopePath)).toBe(true);
 });
 
 test('display-label collisions retain separate category identities and summary groups', () => {
