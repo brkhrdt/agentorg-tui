@@ -81,22 +81,29 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
 
 test('selecting extension All saves and applies visibility to another agent\'s future field', async () => {
   const fixture = agent('root', null, { settings: { harness: 'fixture', model: 'fixture-model', extensions: { invented_extension: { nested: { flag: 'fixture-secret' } } } } });
-  const second = agent('second', 'root', { settings: { extensions: { invented_extension: { futureField: 'second-only-secret' } } } });
+  let seq = 0;
+  let second = agent('second', 'root', { settings: { extensions: { invented_extension: { existingField: 'second-existing-secret' } } } });
   const mock = await mockServer((socket, request) => {
-    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture, second], operations: [] });
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq, agents: [fixture, second], operations: [] });
     else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
   });
   const client = terminalClient(mock.path, mock.directory);
-  const selectedLine = (label: string) => client.screen().split('\n').findIndex((line, row) => line.includes(label) && client.cell(row, 0)?.getBgColor() === 4);
+  const selectedRowText = () => {
+    const lines = client.screen().split('\n');
+    const row = lines.findIndex((line, index) => client.cell(index, 0)?.getBgColor() === 4);
+    return row < 0 ? '' : lines[row] ?? '';
+  };
+  const selectedLine = (label: string) => selectedRowText().includes(label);
   const selectRow = async (label: string) => {
     for (const key of ['\x1b[A', '\x1b[B']) {
-      for (let i = 0; i < 100 && selectedLine(label) < 0; i++) {
+      for (let i = 0; i < 100 && !selectedLine(label); i++) {
+        const before = selectedRowText();
         client.keys(key);
-        await new Promise(resolve => setTimeout(resolve, 15));
+        await waitFor(() => selectedRowText() !== before, 100).catch(() => {});
       }
-      if (selectedLine(label) >= 0) return;
+      if (selectedLine(label)) return;
     }
-    expect(selectedLine(label), `selected row: ${label}\n${client.diagnostics()}`).toBeGreaterThanOrEqual(0);
+    expect(selectedLine(label), `selected row: ${label}\n${client.diagnostics()}`).toBe(true);
   };
   try {
     try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
@@ -113,15 +120,22 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     client.keys('\x1b'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await selectRow('All · EXTENSION · invented_extension');
     client.keys(' ');
-    await waitFor(() => selectedLine('[x] All · EXTENSION · invented_extension') >= 0);
+    await waitFor(() => selectedLine('[x] All · EXTENSION · invented_extension'));
     client.keys('s'); await client.visible('Agent info · root');
+    await client.visible('fixture-secret');
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    await waitFor(() => selectedLine('[x] All · EXTENSION · invented_extension') >= 0);
+    await selectRow('All · EXTENSION · invented_extension');
+    expect(selectedLine('[x] All · EXTENSION · invented_extension')).toBe(true);
     client.keys('\x1b'); await client.visible('Agent info · root');
     client.keys('\x1b'); await client.visible('Agent actions · root');
-    client.keys('\x1b'); await client.visible('root');
-    client.keys('\u001b[B'); client.keys('a'); await client.visible('Agent actions · second');
+    client.keys('\x1b'); await client.visible('Enter prompt  c chat');
+    client.keys('\u001b[B');
+    await waitFor(() => selectedLine('second'));
+    client.keys('a'); await client.visible('Agent actions · second');
     client.keys('i'); await client.visible('Agent info · second');
+    await client.visible('second-existing-secret');
+    second = { ...second, revision: second.revision + 1, settings: { ...second.settings, extensions: { invented_extension: { existingField: 'second-existing-secret', futureField: 'second-only-secret' } } } };
+    for (const socket of mock.sockets) send(socket, event(++seq, 'agent.modified', second, { agentId: 'second', generation: second.generation }));
     await client.visible('second-only-secret');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
