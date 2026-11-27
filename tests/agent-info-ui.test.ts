@@ -156,36 +156,86 @@ test('oversized Info field toggle reports a notice without changing the draft or
     else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
   });
   const client = terminalClient(mock.path, mock.directory);
-  const selectedRowText = () => {
-    const lines = client.screen().split('\n');
-    const row = lines.findIndex((line, index) => client.cell(index, 0)?.getBgColor() === 4);
-    return row < 0 ? '' : lines[row] ?? '';
+  const readFrame = () => {
+    const screen = client.screen();
+    const lines = screen.split('\n');
+    const row = lines.findIndex((_, index) => client.cell(index, 0)?.getBgColor() === 4);
+    const selected = row < 0 ? '' : (lines[row] ?? '').trim();
+    return { screen, selected, row, identity: `${row}:${selected}` };
   };
-  const selectRowBelowCurrent = async (label: string) => {
-    for (let i = 0; i < 100 && !selectedRowText().includes(label); i++) {
-      const before = selectedRowText();
-      client.keys('\u001b[B');
-      await waitFor(() => selectedRowText() !== before, 100).catch(() => {});
+  const metadataAll = (frame: ReturnType<typeof readFrame>) => /^\[(?: |x|~)\] All · METADATA \/ PLUGIN STATE$/.test(frame.selected);
+  const oversizedUnchecked = (frame: ReturnType<typeof readFrame>) => frame.selected.startsWith(`[ ] ${'x'.repeat(32)}`);
+  const waitForFrame = async (
+    before: ReturnType<typeof readFrame>,
+    description: string,
+    predicate: (frame: ReturnType<typeof readFrame>) => boolean,
+    changed: 'selection' | 'screen' = 'selection',
+  ) => {
+    let latest = before;
+    try {
+      await waitFor(() => {
+        latest = readFrame();
+        const transitioned = changed === 'selection' ? latest.identity !== before.identity : latest.screen !== before.screen;
+        return transitioned && predicate(latest);
+      }, 5000);
+    } catch {
+      throw new Error(`Timed out waiting for ${description}.\nBefore frame:\n${before.screen}\nLatest frame:\n${latest.screen}\nDiagnostics:\n${client.diagnostics()}`);
     }
-    expect(selectedRowText(), `selected row: ${label}\n${client.diagnostics()}`).toContain(label);
+    return latest;
   };
+  const waitForScreen = (before: ReturnType<typeof readFrame>, text: string) =>
+    waitForFrame(before, `screen containing ${text}`, frame => frame.screen.includes(text), 'screen');
   try {
-    try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
-    catch { throw new Error(`Selected root readiness gate failed:\n${client.diagnostics()}`); }
-    client.keys('a'); await client.visible('Agent actions · root');
-    client.keys('i'); await client.visible('Agent info · root');
-    client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    await selectRowBelowCurrent('All · METADATA / PLUGIN STATE');
+    let frame = readFrame();
+    try { await waitFor(() => {
+      frame = readFrame();
+      return frame.selected.trim() === 'root';
+    }); } catch { throw new Error(`Selected root readiness gate failed:\n${frame.screen}\n${client.diagnostics()}`); }
+
+    let before = frame;
+    client.keys('a'); frame = await waitForScreen(before, 'Agent actions · root');
+    before = frame;
+    client.keys('i'); frame = await waitForScreen(before, 'Agent info · root');
+    before = frame;
+    client.keys('f'); frame = await waitForScreen(before, 'Agent Info visibility · all agents · CLIENT ONLY');
+
+    for (let i = 0; i < 100 && !metadataAll(frame); i++) {
+      before = frame;
+      client.keys('\u001b[B');
+      frame = await waitForFrame(before, 'the next picker row while locating Metadata All', candidate => candidate.identity !== before.identity);
+    }
+    expect(metadataAll(frame), `Expected exact Metadata All selection.\n${frame.screen}\n${client.diagnostics()}`).toBe(true);
+
+    before = frame;
     client.keys('\u001b[B');
-    await waitFor(() => selectedRowText().includes('[ ] '));
-    const uncheckedRow = selectedRowText();
+    frame = await waitForFrame(before, 'the clipped oversized field row unchecked', oversizedUnchecked);
+    const uncheckedFieldIdentity = frame.identity;
+    expect(oversizedUnchecked(frame)).toBe(true);
+    expect(frame.selected.startsWith('[ ] ')).toBe(true);
+    expect(frame.screen).not.toContain(`Agent Info path exceeds ${MAX_AGENT_INFO_PATH_LENGTH} characters`);
+
+    before = frame;
     client.keys(' ');
-    await client.visible(`Agent Info path exceeds ${MAX_AGENT_INFO_PATH_LENGTH} characters`);
-    await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    client.keys('\u001b[B'); await waitFor(() => selectedRowText() !== uncheckedRow);
-    client.keys('\u001b[A'); await waitFor(() => selectedRowText().includes('[ ] '));
-    expect(selectedRowText()).toBe(uncheckedRow);
-    expect(client.screen()).toContain('Agent Info visibility · all agents · CLIENT ONLY');
+    frame = await waitForFrame(before, 'overflow notice with picker and same oversized field still unchecked', candidate =>
+      candidate.screen.includes(`Agent Info path exceeds ${MAX_AGENT_INFO_PATH_LENGTH} characters`)
+      && candidate.screen.includes('Agent Info visibility · all agents · CLIENT ONLY')
+      && candidate.identity === uncheckedFieldIdentity
+      && oversizedUnchecked(candidate), 'screen');
+    expect(frame.screen).toContain(`Agent Info path exceeds ${MAX_AGENT_INFO_PATH_LENGTH} characters`);
+    expect(frame.screen).toContain('Agent Info visibility · all agents · CLIENT ONLY');
+    expect(oversizedUnchecked(frame)).toBe(true);
+
+    before = frame;
+    client.keys('\u001b[A');
+    frame = await waitForFrame(before, 'return to the exact Metadata All row', metadataAll);
+    expect(metadataAll(frame)).toBe(true);
+    before = frame;
+    client.keys('\u001b[B');
+    frame = await waitForFrame(before, 'return to the same oversized field unchecked', candidate =>
+      candidate.identity !== uncheckedFieldIdentity && oversizedUnchecked(candidate));
+    expect(oversizedUnchecked(frame)).toBe(true);
+    expect(frame.selected.startsWith('[ ] ')).toBe(true);
+    expect(frame.screen).toContain('Agent Info visibility · all agents · CLIENT ONLY');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
