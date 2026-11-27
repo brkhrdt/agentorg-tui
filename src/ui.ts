@@ -801,6 +801,7 @@ export class UI {
         key.endsWith('home') ? 'Top' : key.endsWith('end') ? 'Bottom' : key === 'pageup' ? 'Previous page' : 'Next page', () => this.scrollAgentInfo(key))),
       action('escape', `Back to ${this.infoReturn.view === 'tree' ? 'tree' : 'agent actions'}`, () => {
         const { view, index } = this.infoReturn;
+        this.infoShowAll = false;
         this.setView(view); this.menuIndex = index; this.draw();
       }),
     ];
@@ -1289,6 +1290,7 @@ export class UI {
     this.infoAgentId = agent.id;
     this.infoReturn = { view: this.view === 'actions' ? 'actions' : 'tree', index: this.menuIndex };
     this.infoRaw = false;
+    this.infoShowAll = false;
     this.lastInfo = '';
     this.setView('agent-info');
     this.details.setScroll(0);
