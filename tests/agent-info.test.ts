@@ -308,14 +308,17 @@ test('category All replaces only an equivalent legacy subtree baseline', () => {
   expect(on).toContainEqual(ancestor);
   expect(on).toContainEqual(descendant);
   expect(on).toContainEqual(exception);
-  const broadOnly = [broader, ancestor, exception];
-  expect(agentInfoCategoryState(category, nodes, broadOnly)).toBe('mixed');
-  const broadOnlyOff = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnly, 'mixed');
-  expect(broadOnlyOff).toContainEqual({ path: aliasPath, scope: 'subtree', visible: false });
-  expect(agentInfoCategoryState(category, nodes, broadOnlyOff)).toBe('none');
-  const broadOnlyOn = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnlyOff, 'none');
-  expect(broadOnlyOn).toContainEqual({ path: aliasPath, scope: 'subtree', visible: true });
-  expect(agentInfoCategoryState(category, nodes, broadOnlyOn)).toBe('mixed');
+  for (const broadOnly of [[broader, ancestor, exception], [ancestor, broader, exception]]) {
+    expect(agentInfoCategoryState(category, nodes, broadOnly)).toBe('mixed');
+    const broadOnlyOff = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnly, 'mixed');
+    expect(broadOnlyOff).toContainEqual({ path: aliasPath, scope: 'subtree', visible: false });
+    expect(broadOnlyOff).toContainEqual(broader);
+    expect(broadOnlyOff).toContainEqual(ancestor);
+    expect(agentInfoCategoryState(category, nodes, broadOnlyOff)).toBe('none');
+    const broadOnlyOn = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnlyOff, 'none');
+    expect(broadOnlyOn).toContainEqual({ path: aliasPath, scope: 'subtree', visible: true });
+    expect(agentInfoCategoryState(category, nodes, broadOnlyOn)).toBe('mixed');
+  }
 });
 
 test('display-label collisions retain separate category identities and summary groups', () => {
