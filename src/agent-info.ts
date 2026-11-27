@@ -1,5 +1,6 @@
 import type { Agent } from './protocol.js';
 import { clean } from './render.js';
+import { MAX_AGENT_INFO_PATH_LENGTH } from './agent-info-settings.js';
 
 const sections = [
   ['AGENT', 'agent', [
@@ -180,6 +181,7 @@ export function agentInfoNextRuleVisibility(scope: AgentInfoRule['scope'], path:
   return currentState !== 'all';
 }
 export function toggleAgentInfoPathRule(path: string, scope: 'exact' | 'subtree', rules: readonly AgentInfoRule[], currentState: 'all' | 'none' | 'mixed'): AgentInfoRule[] {
+  if (path.length > MAX_AGENT_INFO_PATH_LENGTH) throw new RangeError(`Agent Info path exceeds ${MAX_AGENT_INFO_PATH_LENGTH} characters`);
   const visible = agentInfoNextRuleVisibility(scope, path, rules, currentState);
   return [...rules.filter(rule => rule.path !== path || rule.scope !== scope), { path, scope, visible }];
 }

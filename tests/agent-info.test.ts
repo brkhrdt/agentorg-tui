@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { MAX_AGENT_INFO_PATH_LENGTH } from '../src/agent-info-settings.js';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
@@ -278,6 +279,18 @@ test('equivalent namespace roots keep a separate exact control when another agen
   const metadataSection = agentInfoPickerSections(noMetadataNodes).find(section => section.category.id === metadata.id)!;
   expect(metadataSection.equivalentSubtreePath).toBe('/metadata');
   expect(agentInfoCategoryState(metadata, noMetadataNodes, [{ path: '/metadata', scope: 'subtree', visible: true }])).toBe('all');
+});
+
+test('path toggles reject paths beyond the persisted Agent Info limit', () => {
+  const limit = MAX_AGENT_INFO_PATH_LENGTH;
+  const accepted = 'x'.repeat(limit);
+  const rejected = 'x'.repeat(limit + 1);
+  expect(toggleAgentInfoPathRule(accepted, 'exact', [], 'none')).toContainEqual({ path: accepted, scope: 'exact', visible: true });
+  expect(toggleAgentInfoPathRule(accepted, 'subtree', [], 'none')).toContainEqual({ path: accepted, scope: 'subtree', visible: true });
+  const original = [{ path: '/existing', scope: 'exact' as const, visible: false }];
+  expect(() => toggleAgentInfoPathRule(rejected, 'exact', original, 'none')).toThrow();
+  expect(() => toggleAgentInfoPathRule(rejected, 'subtree', original, 'none')).toThrow();
+  expect(original).toEqual([{ path: '/existing', scope: 'exact', visible: false }]);
 });
 
 test('category rules preserve category-local subtree exceptions without a scope root', () => {

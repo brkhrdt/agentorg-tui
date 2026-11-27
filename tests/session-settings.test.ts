@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Session } from '../src/session.js';
 import { agentInfoCategoryForParts, agentInfoRuleState, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule } from '../src/agent-info.js';
+import { MAX_AGENT_INFO_PATH_LENGTH } from '../src/agent-info-settings.js';
 import { availableTableFields, DEFAULT_LEVELS, DEFAULT_TABLE_FIELDS, Settings } from '../src/settings.js';
 import { agent, event, mockServer, operation, respond, send, waitFor } from './helpers.js';
 
@@ -97,11 +98,11 @@ test('long escaped category IDs persist without generating an oversized subtree 
   const mock = await mockServer(() => {});
   try {
     const configPath = join(mock.directory, 'long-agent-info.json');
-    const namespace = `${'~/'.repeat(520)}comet`;
+    const namespace = `${'~/'.repeat(Math.ceil(MAX_AGENT_INFO_PATH_LENGTH / 4))}comet`;
     const category = agentInfoCategoryForParts(['settings', 'extensions', namespace]);
     const boundary = category.scopePath!;
-    expect(boundary.length).toBeGreaterThan(2048);
-    expect(category.id.length).toBeGreaterThan(2048);
+    expect(boundary.length).toBeGreaterThan(MAX_AGENT_INFO_PATH_LENGTH);
+    expect(category.id.length).toBeGreaterThan(MAX_AGENT_INFO_PATH_LENGTH);
     const broader = { path: '/settings/extensions', scope: 'subtree' as const, visible: true };
     const toggled = toggleAgentInfoCategoryRule(category.id, boundary, [broader], 'all');
     expect(toggled).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: false });
@@ -149,6 +150,29 @@ test('nested Agent Info exact and subtree rules over 2048 characters survive Set
     const reloadedRules = reloaded.agentInfoVisibleFields ?? [];
     expect(agentInfoRuleState(leaf, reloadedRules, [], category.id, boundary)).toBe(false);
     expect(agentInfoRuleState(`${nested}/other`, reloadedRules, [], category.id, boundary)).toBe(true);
+  } finally { await mock.close(); }
+});
+
+test('Agent Info path limit is enforced on load and save without replacing valid settings', async () => {
+  const mock = await mockServer(() => {});
+  try {
+    const configPath = join(mock.directory, 'bounded-agent-info.json');
+    const limit = MAX_AGENT_INFO_PATH_LENGTH;
+    const validRule = { path: 'x'.repeat(limit), scope: 'exact' as const, visible: true };
+    const invalidRule = { path: `${validRule.path}x`, scope: 'subtree' as const, visible: false };
+    const settings = await Settings.load(configPath);
+    settings.agentInfoVisibleFields = [validRule];
+    await settings.save(configPath);
+    const before = await readFile(configPath);
+    expect((await Settings.load(configPath)).agentInfoVisibleFields).toEqual([validRule]);
+
+    settings.agentInfoVisibleFields = [invalidRule];
+    await expect(settings.save(configPath)).rejects.toThrow('Invalid agentInfoVisibleFields setting');
+    expect(await readFile(configPath)).toEqual(before);
+
+    const invalidConfig = join(mock.directory, 'invalid-agent-info.json');
+    await writeFile(invalidConfig, JSON.stringify({ levels: {}, agentInfoVisibleFields: [invalidRule] }));
+    await expect(Settings.load(invalidConfig)).rejects.toThrow('Invalid agentInfoVisibleFields setting');
   } finally { await mock.close(); }
 });
 

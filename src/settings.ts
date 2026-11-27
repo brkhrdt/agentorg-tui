@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
+import { validateAgentInfoVisibleFields } from './agent-info-settings.js';
 
 export type Level = 0 | 1 | 2 | 3 | 4;
 export const LEVEL_NAMES = ['hidden', 'summary', 'extended', 'full', 'raw'] as const;
@@ -112,9 +113,6 @@ export function historySettings(value: unknown): HistorySettings {
   return settings;
 }
 
-// JSON Pointer escaping can expand arbitrary plugin keys; keep a generous but bounded persisted path size.
-const MAX_AGENT_INFO_PATH_LENGTH = 16_384;
-
 export class Settings {
   history: HistorySettings = { ...DEFAULT_HISTORY };
   levels: Record<string, Level> = { ...DEFAULT_LEVELS };
@@ -147,7 +145,7 @@ export class Settings {
       if (data.agentInfoDefaultsEnabled !== undefined && typeof data.agentInfoDefaultsEnabled !== 'boolean') throw new Error('Invalid agentInfoDefaultsEnabled setting');
       settings.agentInfoDefaultsEnabled = data.agentInfoDefaultsEnabled ?? data.agentInfoVisibleFields === undefined;
       if (data.agentInfoVisibleFields !== undefined) {
-        if (!Array.isArray(data.agentInfoVisibleFields) || !data.agentInfoVisibleFields.every((field: unknown) => typeof field === 'string' ? field.length <= MAX_AGENT_INFO_PATH_LENGTH : !!field && typeof field === 'object' && typeof (field as any).path === 'string' && (field as any).path.length <= MAX_AGENT_INFO_PATH_LENGTH && ['exact', 'subtree', 'category'].includes((field as any).scope) && typeof (field as any).visible === 'boolean' && ((field as any).scope !== 'category' || typeof (field as any).categoryId === 'string'))) throw new Error('Invalid agentInfoVisibleFields setting');
+        validateAgentInfoVisibleFields(data.agentInfoVisibleFields);
         settings.agentInfoVisibleFields = data.agentInfoVisibleFields.map((field: unknown) => typeof field === 'string' ? { path: field, scope: 'exact' as const, visible: true } : field as { path: string; scope: 'exact' | 'subtree' | 'category'; visible: boolean; categoryId?: string });
       }
       if (data.compactToolCalls !== undefined && typeof data.compactToolCalls !== 'boolean') throw new Error('Invalid compactToolCalls setting');
@@ -180,6 +178,7 @@ export class Settings {
     return settings;
   }
   async save(path: string): Promise<void> {
+    if (this.agentInfoVisibleFields !== undefined) validateAgentInfoVisibleFields(this.agentInfoVisibleFields);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const temporary = `${path}.${process.pid}.tmp`;
     await writeFile(temporary, JSON.stringify({ levels: this.levels, inheritedLevels: [...this.inheritedLevels].sort(), tableFields: this.tableFields, compactToolCalls: this.compactToolCalls, colors: this.colors, history: this.history, ...(this.agentInfoVisibleFields ? { agentInfoVisibleFields: this.agentInfoVisibleFields, agentInfoDefaultsEnabled: this.agentInfoDefaultsEnabled } : {}) }, null, 2) + '\n', { mode: 0o600 });

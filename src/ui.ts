@@ -1281,7 +1281,8 @@ export class UI {
     const state = scope === 'exact' && node.kind === 'group'
       ? (agentInfoRuleState(node.path, this.infoDraft, this.infoPickerDefaults, node.category.id) ? 'all' : 'none')
       : this.infoPickerGroupState(node);
-    this.infoDraft = toggleAgentInfoPathRule(node.path, scope, this.infoDraft, state);
+    try { this.infoDraft = toggleAgentInfoPathRule(node.path, scope, this.infoDraft, state); }
+    catch (error) { this.showNotice((error as Error).message); return; }
     this.infoPickerKeepViewport = true;
     this.draw();
   }

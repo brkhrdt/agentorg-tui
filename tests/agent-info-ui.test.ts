@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { agent, event, mockServer, respond, send, waitFor } from './helpers.js';
+import { MAX_AGENT_INFO_PATH_LENGTH } from '../src/agent-info-settings.js';
 import { terminalClient } from './terminal.js';
 
 test('agent info: direct/contextual access, JSON, scrolling, live identity and back navigation', async () => {
@@ -144,6 +145,47 @@ test('selecting extension All saves and applies visibility to another agent\'s f
     second = { ...second, revision: second.revision + 1, settings: { ...second.settings, extensions: { invented_extension: { existingField: 'second-existing-secret', futureField: 'second-only-secret' } } } };
     for (const socket of mock.sockets) send(socket, event(++seq, 'agent.modified', second, { agentId: 'second', generation: second.generation }));
     await client.visible('second-only-secret');
+  } finally { await client.close(); await mock.close(); }
+}, 20_000);
+
+test('oversized Info field toggle reports a notice without changing the draft or leaving the picker', async () => {
+  const key = 'x'.repeat(MAX_AGENT_INFO_PATH_LENGTH - 9); // /metadata/ + key is one character over the persisted path limit.
+  const fixture = agent('root', null, { metadata: { [key]: 'large-path-value' } });
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+  });
+  const client = terminalClient(mock.path, mock.directory);
+  const selectedRowText = () => {
+    const lines = client.screen().split('\n');
+    const row = lines.findIndex((line, index) => client.cell(index, 0)?.getBgColor() === 4);
+    return row < 0 ? '' : lines[row] ?? '';
+  };
+  const selectRowBelowCurrent = async (label: string) => {
+    for (let i = 0; i < 100 && !selectedRowText().includes(label); i++) {
+      const before = selectedRowText();
+      client.keys('\u001b[B');
+      await waitFor(() => selectedRowText() !== before, 100).catch(() => {});
+    }
+    expect(selectedRowText(), `selected row: ${label}\n${client.diagnostics()}`).toContain(label);
+  };
+  try {
+    try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
+    catch { throw new Error(`Selected root readiness gate failed:\n${client.diagnostics()}`); }
+    client.keys('a'); await client.visible('Agent actions · root');
+    client.keys('i'); await client.visible('Agent info · root');
+    client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
+    await selectRowBelowCurrent('All · METADATA / PLUGIN STATE');
+    client.keys('\u001b[B');
+    await waitFor(() => selectedRowText().includes('[ ] '));
+    const uncheckedRow = selectedRowText();
+    client.keys(' ');
+    await client.visible(`Agent Info path exceeds ${MAX_AGENT_INFO_PATH_LENGTH} characters`);
+    await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
+    client.keys('\u001b[B'); await waitFor(() => selectedRowText() !== uncheckedRow);
+    client.keys('\u001b[A'); await waitFor(() => selectedRowText().includes('[ ] '));
+    expect(selectedRowText()).toBe(uncheckedRow);
+    expect(client.screen()).toContain('Agent Info visibility · all agents · CLIENT ONLY');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
