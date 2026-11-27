@@ -106,7 +106,10 @@ test('legacy workspace category rules remain scoped to cwd and Overview All can 
   expect(summary).toMatch(/OVERVIEW\n  Model:\s+m-test\n  Harness:\s+h-test\n  Provider:\s+p-test/);
   expect(summary).not.toContain('Working directory:');
   expect(summary).not.toContain('WORKSPACE');
+  expect(agentInfoRuleState('/settings/cwd', [legacyOn])).toBe(true);
   expect(agentInfoRuleState('/settings/cwd/future', [legacyOn])).toBe(true);
+  expect(agentInfoRuleState('/settings/cwd2', [legacyOn])).toBe(false);
+  expect(agentInfoRuleState('/settings/cwd~1sub', [legacyOn])).toBe(false);
   expect(agentInfoRuleState('/settings/model', [legacyOff], defaults)).toBe(true);
   expect(agentInfoRuleState('/settings/provider', [legacyOff], defaults)).toBe(true);
   expect(agentInfoCategoryState(overview.category, nodes, [legacyOff], defaults)).toBe('mixed');
