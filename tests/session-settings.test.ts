@@ -11,6 +11,7 @@ test('settings round-trip defaults, level-zero visibility, plugin levels and inv
     const path = join(mock.directory, 'config', 'settings.json');
     const settings = await Settings.load(path);
     expect(settings.levels).toEqual(DEFAULT_LEVELS);
+    expect(settings.agentInfoDefaultsEnabled).toBe(true);
     expect(settings.inheritedLevels.size).toBe(0);
     expect(settings.level('agent.message')).toBe(3);
     expect(settings.level('tool.call')).toBe(1);
@@ -106,9 +107,19 @@ test('Agent Info rules migrate legacy paths literally and retain typed duplicate
     await legacy.save(path);
     const typed = await Settings.load(path);
     expect(typed.agentInfoVisibleFields).toEqual(legacy.agentInfoVisibleFields);
-    typed.agentInfoVisibleFields = [];
+    expect(typed.agentInfoDefaultsEnabled).toBe(false); // Legacy explicit paths remain explicit.
+    typed.agentInfoVisibleFields = [{ path: '', scope: 'category', categoryId: 'overview', visible: false }, { path: '/name', scope: 'exact', visible: true }];
+    typed.agentInfoDefaultsEnabled = true;
     await typed.save(path);
-    expect((await Settings.load(path)).agentInfoVisibleFields).toEqual([]);
+    const persistedCategories = await Settings.load(path);
+    expect(persistedCategories.agentInfoVisibleFields).toEqual(typed.agentInfoVisibleFields);
+    expect(persistedCategories.agentInfoDefaultsEnabled).toBe(true);
+    typed.agentInfoVisibleFields = [];
+    typed.agentInfoDefaultsEnabled = false;
+    await typed.save(path);
+    const explicitEmpty = await Settings.load(path);
+    expect(explicitEmpty.agentInfoVisibleFields).toEqual([]);
+    expect(explicitEmpty.agentInfoDefaultsEnabled).toBe(false);
   } finally { await mock.close(); }
 });
 

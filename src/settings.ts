@@ -118,7 +118,8 @@ export class Settings {
   /** Subtype defaults explicitly set to inherit their parent level. */
   inheritedLevels = new Set<string>();
   tableFields: TableField[] = [...DEFAULT_TABLE_FIELDS];
-  agentInfoVisibleFields?: { path: string; scope: 'exact' | 'subtree'; visible: boolean }[];
+  agentInfoVisibleFields?: { path: string; scope: 'exact' | 'subtree' | 'category'; visible: boolean; categoryId?: string }[];
+  agentInfoDefaultsEnabled = true;
   compactToolCalls = false;
   colors: Record<ColorSetting, string> = { ...DEFAULT_COLORS };
   color(key: ColorSetting): string { return resolveColor(this.colors, key); }
@@ -140,9 +141,11 @@ export class Settings {
           (data.inheritedLevels !== undefined && (!Array.isArray(data.inheritedLevels) || !data.inheritedLevels.every((v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 256)))) throw new Error('Invalid settings format');
       if (data.history !== undefined) settings.history = historySettings(data.history);
       settings.tableFields = normalizeTableFields(data.tableFields);
+      if (data.agentInfoDefaultsEnabled !== undefined && typeof data.agentInfoDefaultsEnabled !== 'boolean') throw new Error('Invalid agentInfoDefaultsEnabled setting');
+      settings.agentInfoDefaultsEnabled = data.agentInfoDefaultsEnabled ?? data.agentInfoVisibleFields === undefined;
       if (data.agentInfoVisibleFields !== undefined) {
-        if (!Array.isArray(data.agentInfoVisibleFields) || !data.agentInfoVisibleFields.every((field: unknown) => typeof field === 'string' ? field.length <= 2048 : !!field && typeof field === 'object' && typeof (field as any).path === 'string' && (field as any).path.length <= 2048 && ['exact', 'subtree'].includes((field as any).scope) && typeof (field as any).visible === 'boolean')) throw new Error('Invalid agentInfoVisibleFields setting');
-        settings.agentInfoVisibleFields = data.agentInfoVisibleFields.map((field: unknown) => typeof field === 'string' ? { path: field, scope: 'exact' as const, visible: true } : field);
+        if (!Array.isArray(data.agentInfoVisibleFields) || !data.agentInfoVisibleFields.every((field: unknown) => typeof field === 'string' ? field.length <= 2048 : !!field && typeof field === 'object' && typeof (field as any).path === 'string' && (field as any).path.length <= 2048 && ['exact', 'subtree', 'category'].includes((field as any).scope) && typeof (field as any).visible === 'boolean' && ((field as any).scope !== 'category' || typeof (field as any).categoryId === 'string' && (field as any).categoryId.length <= 512))) throw new Error('Invalid agentInfoVisibleFields setting');
+        settings.agentInfoVisibleFields = data.agentInfoVisibleFields.map((field: unknown) => typeof field === 'string' ? { path: field, scope: 'exact' as const, visible: true } : field as { path: string; scope: 'exact' | 'subtree' | 'category'; visible: boolean; categoryId?: string });
       }
       if (data.compactToolCalls !== undefined && typeof data.compactToolCalls !== 'boolean') throw new Error('Invalid compactToolCalls setting');
       settings.compactToolCalls = data.compactToolCalls ?? false;
@@ -176,7 +179,7 @@ export class Settings {
   async save(path: string): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const temporary = `${path}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify({ levels: this.levels, inheritedLevels: [...this.inheritedLevels].sort(), tableFields: this.tableFields, compactToolCalls: this.compactToolCalls, colors: this.colors, history: this.history, ...(this.agentInfoVisibleFields ? { agentInfoVisibleFields: this.agentInfoVisibleFields } : {}) }, null, 2) + '\n', { mode: 0o600 });
+    await writeFile(temporary, JSON.stringify({ levels: this.levels, inheritedLevels: [...this.inheritedLevels].sort(), tableFields: this.tableFields, compactToolCalls: this.compactToolCalls, colors: this.colors, history: this.history, ...(this.agentInfoVisibleFields ? { agentInfoVisibleFields: this.agentInfoVisibleFields, agentInfoDefaultsEnabled: this.agentInfoDefaultsEnabled } : {}) }, null, 2) + '\n', { mode: 0o600 });
     await rename(temporary, path);
   }
 }

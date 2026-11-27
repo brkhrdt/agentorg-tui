@@ -4,9 +4,29 @@ import { resolve } from 'node:path';
 
 const socketPath = resolve(process.argv[2] ?? 'compose-draft-demo-server.sock');
 const agents = [
-  { id: 'coordinator', parentId: null, name: 'Coordinator', state: 'idle', settings: { model: 'demo', harness: 'pi' }, revision: 1, generation: 'demo-1', removedAt: null },
-  { id: 'writer', parentId: 'coordinator', name: 'Writer', state: 'idle', settings: { model: 'demo', harness: 'pi' }, revision: 1, generation: 'demo-1', removedAt: null },
-  { id: 'reviewer', parentId: 'coordinator', name: 'Reviewer', state: 'idle', settings: { model: 'demo', harness: 'pi' }, revision: 1, generation: 'demo-1', removedAt: null },
+  {
+    id: 'coordinator', parentId: null, name: 'Coordinator', state: 'idle',
+    settings: {
+      model: 'demo', harness: 'pi', provider: 'local-fixture', cwd: '/demo/workspace',
+      env: { DEMO_MODE: 'local-only', DEMO_TOKEN: 'not-a-secret' },
+      extensions: {
+        demo_catalog: { published: ['writer-brief', 'review-checklist'], futureOptions: { enabled: true, nested: ['one', 'two'] } },
+        skills: { published: ['coordinator-summary'] },
+      },
+    },
+    revision: 1, generation: 'demo-1', removedAt: null,
+    futureAgentInfo: { experiment: 'fixture-only', enabled: true },
+  },
+  {
+    id: 'writer', parentId: 'coordinator', name: 'Writer', state: 'idle',
+    settings: { model: 'demo', harness: 'pi', extensions: { demo_catalog: { published: ['writer-brief'], customWriterField: 'writer-only' }, skills: { published: ['writer-style'] } } },
+    revision: 1, generation: 'demo-1', removedAt: null,
+  },
+  {
+    id: 'reviewer', parentId: 'coordinator', name: 'Reviewer', state: 'idle',
+    settings: { model: 'demo', harness: 'pi', extensions: { demo_catalog: { reviewMode: 'strict' } } },
+    revision: 1, generation: 'demo-1', removedAt: null,
+  },
 ];
 let opId = 0;
 const server = createServer(socket => {

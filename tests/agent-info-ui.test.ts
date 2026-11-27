@@ -94,6 +94,8 @@ test('invented extension fields appear in summary and grouped picker, and visibi
     catch { throw new Error(`Agent Info did not open after selected root row was ready:\n${client.diagnostics()}`); }
     client.keys('a'); await client.visible('EXTENSION · invented_extension'); await client.visible('fixture-secret');
     client.keys('a'); client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
+    await client.visible('All · OVERVIEW');
+    await client.visible('All · EXTENSION · invented_extension');
     await client.visible('EXTENSION · invented_extension');
     client.keys('?'); await client.visible('Keys · agent-info-fields');
     client.keys('\u001b[B'); await client.visible('Keys · agent-info-fields');

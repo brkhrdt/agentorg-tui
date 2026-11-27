@@ -182,7 +182,12 @@ Ctrl+Home/Ctrl+End) for top/bottom. `j` toggles between readable sections and th
 complete JSON record; `?` opens key help. Escape returns to the tree or the same
 actions-menu selection. Inspection sends no mutations. Settings/metadata may
 contain sensitive values; the view shows what the server sends, not redacted
-summaries. Chat/events and organization-wide settings remain separate views.
+summaries. `f` opens the client-only visibility picker, shared by all agents;
+each displayed category has an **All** control, while nested fields and subtrees
+retain exact overrides. Categories are discovered from snapshot data, including
+future extension fields. Chat/events and organization-wide settings remain
+separate views. For isolated local verification, see
+[`docs/agent-info-manual-check.md`](docs/agent-info-manual-check.md).
 
 ### Settings: `v`
 

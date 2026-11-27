@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -131,6 +131,43 @@ test('group checkbox state includes renderable empty-object paths and viewport a
     expect(list.childBase).toBeLessThanOrEqual(list.selected);
     expect(list.childBase + 8).toBeGreaterThan(list.selected);
   } finally { viewportScreen.destroy(); }
+});
+
+test('generic categories span core fields and future extension fields across agents', () => {
+  const first = agent('one', null, { settings: { harness: 'fixture', model: 'm-one', extensions: { comet: { published: ['alpha'] } } }, futureAgentField: 'future' });
+  const second = agent('two', null, { settings: { harness: 'fixture', model: 'm-two', extensions: { comet: { laterField: { enabled: true } } } } });
+  const catalog = agentInfoCatalog([first, second]);
+  const overview = agentInfoCategoryForParts(['name']);
+  expect(agentInfoCategoryForParts(['settings', 'model'])).toEqual(overview);
+  expect(agentInfoCategoryForParts(['settings', 'provider'])).toEqual(overview);
+  expect(agentInfoCategoryState(overview, catalog, [{ path: '/name', scope: 'exact', visible: true }], ['/settings/model'])).toBe('mixed');
+  expect(agentInfoRuleState('/settings/model', [{ path: '', scope: 'category', categoryId: overview.id, visible: false }], ['/settings/model'])).toBe(false);
+  expect(agentInfoRuleState('/settings/model', [{ path: '', scope: 'category', categoryId: overview.id, visible: false }, { path: '/settings/model', scope: 'exact', visible: true }], ['/settings/model'])).toBe(true);
+  const extension = agentInfoCategoryForParts(['settings', 'extensions', 'comet']);
+  const enabled = [{ path: '', scope: 'category' as const, categoryId: extension.id, visible: true }];
+  expect(agentInfoRuleState('/settings/extensions/comet/futureNamespace/newValue', enabled)).toBe(true);
+  expect(agentInfoRuleState('/settings/extensions/comet2/hidden', enabled)).toBe(false);
+  expect(catalog.map(node => node.path)).toContain('/settings/extensions/comet/laterField/enabled');
+  expect(catalog.some(node => node.path === '/futureAgentField')).toBe(true);
+  const skillsOnly = agentInfoCatalog([agent('published', null, { settings: { extensions: { skills: { entries: ['published-alpha'] } } } }), agent('without-skills')]);
+  expect(skillsOnly.map(node => node.path)).toContain('/settings/extensions/skills/entries');
+  expect(skillsOnly.some(node => node.path.includes('unavailable'))).toBe(false);
+  const skillsCategory = agentInfoCategoryForParts(['settings', 'extensions', 'skills']);
+  const skillsAll = [{ path: '', scope: 'category' as const, categoryId: skillsCategory.id, visible: true }];
+  expect(renderAgentInfo(agent('published', null, { settings: { extensions: { skills: { entries: ['published-alpha'] } } } }), false, skillsAll)).toContain('• published-alpha');
+  expect(renderAgentInfo(agent('without-skills'), false, skillsAll)).not.toContain('published-alpha');
+  expect(renderAgentInfo(agent('without-skills'), false, skillsAll)).not.toContain('unavailable');
+});
+
+test('display-label collisions retain separate category identities and summary groups', () => {
+  const record = agent('root', null, { 'a\nb': { first: 'one' }, 'a b': { second: 'two' } });
+  const nodes = agentInfoCatalog([record]);
+  const categories = agentInfoCategories(nodes).filter(category => category.id.startsWith('plugin:'));
+  expect(categories.map(category => category.id).length).toBe(2);
+  expect(categories.map(category => category.label.replace(/[\r\n]/g, ' '))).toEqual(['PLUGIN · a b', 'PLUGIN · a b']);
+  const summary = renderAgentInfo(record, false, agentInfoFields(record).map(field => field.path));
+  expect(summary.match(/PLUGIN · a b/g)).toHaveLength(2);
+  expect(summary).toContain('first:'); expect(summary).toContain('second:');
 });
 
 test('dynamic headings are sanitized to one line', () => {
