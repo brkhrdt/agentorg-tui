@@ -21,14 +21,18 @@ const keyLabel = (key: string): string => /^[\w.:/-]+$/.test(key) ? key : jsonTe
 /** Stable, unambiguous paths: JSON Pointer escaping for arbitrary plugin keys. */
 export const agentInfoPath = (parts: readonly string[]): string => parts.map(part => `/${part.replace(/~/g, '~0').split('/').join('~1')}`).join('');
 /** Restore a Blessed scrollable list's viewport without moving its selected item. */
-export function restoreListViewportOrigin(list: { childBase: number; childOffset: number }, origin: number, selectedRow?: number, visibleRows?: number): void {
-  let top = Math.max(0, origin);
+export function restoreListViewportOrigin(list: { childBase: number; childOffset: number }, origin: number, selectedRow?: number, visibleRows?: number, totalRows?: number): void {
+  const maxOrigin = visibleRows !== undefined && visibleRows > 0 && totalRows !== undefined ? Math.max(0, totalRows - visibleRows) : Infinity;
+  let top = Math.min(maxOrigin, Math.max(0, origin));
   if (selectedRow !== undefined && visibleRows !== undefined && visibleRows > 0) {
     if (selectedRow < top) top = selectedRow;
-    else if (selectedRow >= top + visibleRows) top = selectedRow - visibleRows + 1;
+    else if (selectedRow >= top + visibleRows) top = Math.min(maxOrigin, selectedRow - visibleRows + 1);
   }
   list.childBase = top;
   list.childOffset = 0;
+}
+export function agentInfoSectionRunKey(group: string, ordinal: number): string {
+  return `header:${group}:run:${ordinal}`;
 }
 function blessedLiteral(text: string): string {
   return text.replace(/[{}]/g, character => character === '{' ? '{open}' : '{close}');

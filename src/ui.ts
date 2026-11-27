@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoRuleState, defaultAgentInfoFields, renderAgentInfo, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoRuleState, agentInfoSectionRunKey, defaultAgentInfoFields, renderAgentInfo, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -1203,7 +1203,7 @@ export class UI {
     const anchored = anchorKey ? this.infoPickerRenderedRowKeys.indexOf(anchorKey) : -1;
     const origin = anchored >= 0 ? anchored : this.menu.childBase;
     const visibleRows = Math.max(1, Number(this.menu.height) - Number(this.menu.iheight));
-    restoreListViewportOrigin(this.menu as unknown as { childBase: number; childOffset: number }, origin, this.menuIndex, visibleRows);
+    restoreListViewportOrigin(this.menu as unknown as { childBase: number; childOffset: number }, origin, this.menuIndex, visibleRows, this.infoPickerRenderedRows.length);
     this.screen.render();
   }
   private restoreKeyContext(): void {
@@ -2708,12 +2708,16 @@ export class UI {
       const fieldRows: string[] = [];
       this.infoPickerIndices = [];
       let previousGroup = '';
+      const groupRuns = new Map<string, number>();
       const rowKeys: string[] = [];
       for (const node of nodes) {
         const bits = node.path.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
         const inExtensionNamespace = bits[0] === 'settings' && bits[1] === 'extensions' && !!bits[2];
         const group = inExtensionNamespace ? `EXTENSION · ${bits[2]}` : bits[0] === 'settings' ? (bits[1] === 'cwd' ? 'WORKSPACE' : bits[1] === 'extensions' ? 'EXTENSIONS' : 'OVERVIEW') : ['metadata','skills','volumes'].includes(bits[0] ?? '') ? `PLUGIN / ${bits[0]}` : 'AGENT';
-        if (group !== previousGroup) { fieldRows.push(`── ${clean(group).replace(/[\r\n]/g, ' ')} ──`); rowKeys.push(`header:${group}:${node.path}`); previousGroup = group; }
+        if (group !== previousGroup) {
+          const run = (groupRuns.get(group) ?? 0) + 1; groupRuns.set(group, run);
+          fieldRows.push(`── ${clean(group).replace(/[\r\n]/g, ' ')} ──`); rowKeys.push(agentInfoSectionRunKey(group, run)); previousGroup = group;
+        }
         this.infoPickerIndices.push(fieldRows.length);
         const state = this.infoPickerGroupState(node);
         const checked = state === 'all' ? 'x' : state === 'mixed' ? '~' : ' ';
