@@ -369,6 +369,62 @@ test('diagnostic: key handling in the empty tree is distinct from post-readiness
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
+test('Agent Info visibility opens from Agent Info and Settings, not the tree shortcut', async () => {
+  const fixture = agent('root');
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+  });
+  const client = terminalClient(mock.path, mock.directory);
+  const readScreen = () => client.screen();
+  const waitForFrame = async (before: string, description: string, predicate: (screen: string) => boolean) => {
+    let latest = before;
+    try {
+      await waitFor(() => {
+        latest = readScreen();
+        return latest !== before && predicate(latest);
+      }, 5000);
+    } catch {
+      throw new Error(`Timed out waiting for ${description}.\nBefore frame:\n${before}\nLatest frame:\n${latest}\nDiagnostics:\n${client.diagnostics()}`);
+    }
+    return latest;
+  };
+  try {
+    try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
+    catch { throw new Error(`Selected root readiness gate failed:\n${client.diagnostics()}`); }
+
+    let before = readScreen();
+    client.keys('f');
+    client.keys('?');
+    let frame = await waitForFrame(before, 'acknowledged tree help after f is a no-op', screen => screen.includes('Keys · tree'));
+    expect(frame).not.toMatch(/(?:^|\n)\s*f\s+Agent Info visibility/m);
+    before = frame;
+    client.keys('\x1b');
+    frame = await waitForFrame(before, 'return from tree help to the tree frame', screen => screen.includes('Enter prompt') && !screen.includes('Keys ·'));
+
+    before = frame;
+    client.keys('i');
+    frame = await waitForFrame(before, 'Agent Info opened from the tree', screen => screen.includes('Agent info · root'));
+    before = frame;
+    client.keys('f');
+    frame = await waitForFrame(before, 'picker opened from Agent Info', screen => screen.includes('Agent Info visibility · all agents · CLIENT ONLY'));
+    before = frame;
+    client.keys('\x1b');
+    frame = await waitForFrame(before, 'return from picker to Agent Info', screen => screen.includes('Agent info · root') && !screen.includes('Agent Info visibility · all agents'));
+    before = frame;
+    client.keys('\x1b');
+    frame = await waitForFrame(before, 'return from Agent Info to the tree', screen => screen.includes('Enter prompt') && !screen.includes('Agent info · root'));
+
+    before = frame;
+    client.keys('v');
+    frame = await waitForFrame(before, 'Settings menu from the tree', screen => screen.includes('View settings'));
+    expect(frame).toContain('f  Agent Info visibility (CLIENT ONLY)');
+    before = frame;
+    client.keys('f');
+    frame = await waitForFrame(before, 'picker opened from Settings', screen => screen.includes('Agent Info visibility · all agents · CLIENT ONLY'));
+  } finally { await client.close(); await mock.close(); }
+}, 20_000);
+
 test('empty organization actions advertise only available shortcuts', async () => {
   const mock = await mockServer((socket, request) => {
     if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [], operations: [] });

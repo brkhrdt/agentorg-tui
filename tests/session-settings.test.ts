@@ -7,6 +7,35 @@ import { MAX_AGENT_INFO_PATH_LENGTH } from '../src/agent-info-settings.js';
 import { availableTableFields, DEFAULT_LEVELS, DEFAULT_TABLE_FIELDS, Settings } from '../src/settings.js';
 import { agent, event, mockServer, operation, respond, send, waitFor } from './helpers.js';
 
+test('legacy workspace/extensions category rules and broad extension subtrees round-trip unchanged', async () => {
+  const mock = await mockServer(() => {});
+  try {
+    const configPath = join(mock.directory, 'legacy-agent-info.json');
+    const legacyWorkspace = { path: '', scope: 'category' as const, categoryId: 'workspace', visible: false };
+    const legacyExtensions = { path: '', scope: 'category' as const, categoryId: 'extensions', visible: false };
+    const broadExtensions = { path: '/settings/extensions', scope: 'subtree' as const, visible: false };
+    const rules = [legacyWorkspace, legacyExtensions, broadExtensions];
+    await writeFile(configPath, JSON.stringify({ levels: {}, agentInfoVisibleFields: rules }), 'utf8');
+    const loaded = await Settings.load(configPath);
+    expect(loaded.agentInfoVisibleFields).toEqual(rules);
+    await loaded.save(configPath);
+    const reloaded = await Settings.load(configPath);
+    expect(reloaded.agentInfoVisibleFields).toEqual(rules);
+
+    const named = agentInfoCategoryForParts(['settings', 'extensions', 'named']);
+    const sibling = agentInfoCategoryForParts(['settings', 'extensions', 'sibling']);
+    const namedField = '/settings/extensions/named/field';
+    expect(agentInfoRuleState(namedField, [legacyExtensions], [namedField])).toBe(true);
+    expect(agentInfoRuleState(namedField, [broadExtensions])).toBe(false);
+    const namedAll = toggleAgentInfoCategoryRule(named.id, named.scopePath, rules, 'none');
+    expect(namedAll).toContainEqual(legacyWorkspace);
+    expect(namedAll).toContainEqual(legacyExtensions);
+    expect(namedAll).toContainEqual(broadExtensions);
+    expect(agentInfoRuleState(namedField, namedAll, [], named.id)).toBe(true);
+    expect(agentInfoRuleState('/settings/extensions/sibling/field', namedAll, [], sibling.id)).toBe(false);
+  } finally { await mock.close(); }
+});
+
 test('settings round-trip defaults, level-zero visibility, plugin levels and invalid config', async () => {
   const mock = await mockServer(() => {});
   try {

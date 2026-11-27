@@ -4,7 +4,7 @@ import type { Agent } from '../src/protocol.js';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoPickerSections, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSubtreeOwner, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoPickerSections, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSubtreeOwner, agentInfoSectionRunKey, defaultAgentInfoFields, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -61,13 +61,82 @@ test('invented plugin namespace is dynamically discoverable, filterable, and ret
   expect(JSON.parse(renderAgentInfo(record, true))).toEqual(record);
 });
 
-test('default overview and workspace group core settings and omit a null parent', () => {
+test('default Overview includes Working directory and omits a null parent', () => {
   const record = agent('root', null, { settings: { model: 'm-test', harness: 'h-test', provider: 'p-test', cwd: '/tmp/work' } });
   const paths = agentInfoFields(record).filter(field => ['/settings/model', '/settings/harness', '/settings/provider', '/settings/cwd'].includes(field.path)).map(field => field.path);
   const text = renderAgentInfo(record, false, paths);
   expect(text).toContain('OVERVIEW'); expect(text).toContain('Model:'); expect(text).toContain('Harness:'); expect(text).toContain('Provider:');
-  expect(text).toContain('WORKSPACE'); expect(text).toContain('Working directory:');
+  expect(text).toContain('Working directory:');
+  expect(text.indexOf('Working directory:')).toBeGreaterThan(text.indexOf('OVERVIEW'));
+  expect(text).not.toContain('WORKSPACE');
   expect(text).not.toContain('Parent ID:');
+});
+
+test('cwd belongs to Overview, stays default-visible, and participates in Overview All', () => {
+  const record = agent('root', null, { settings: { model: 'm-test', harness: 'h-test', provider: 'p-test', cwd: '/work' } });
+  const cwd = '/settings/cwd';
+  const nodes = agentInfoCatalog([record]);
+  const overview = agentInfoPickerSections(nodes).find(section => section.category.id === 'overview')!;
+  const cwdNode = overview.nodes.find(node => node.path === cwd)!;
+  const defaults = defaultAgentInfoFields(record);
+  const defaultPaths = defaults.map(rule => rule.path);
+  expect(agentInfoCategoryForParts(['settings', 'cwd'])).toMatchObject({ id: 'overview', label: 'OVERVIEW' });
+  expect(overview.nodes).toContainEqual(cwdNode);
+  expect(agentInfoPickerRowScope(overview, cwdNode)).toBe('exact');
+  expect(defaults).toContainEqual({ path: cwd, scope: 'exact', visible: true });
+  expect(agentInfoRuleState(cwd, [], defaultPaths)).toBe(true);
+
+  const exactOff = toggleAgentInfoPathRule(cwd, 'exact', defaults, 'all');
+  expect(exactOff).toContainEqual({ path: cwd, scope: 'exact', visible: false });
+  expect(agentInfoCategoryState(overview.category, nodes, exactOff, defaultPaths)).toBe('mixed');
+  const allOn = toggleAgentInfoCategoryRule('overview', undefined, exactOff, 'mixed');
+  expect(allOn).not.toContainEqual({ path: cwd, scope: 'exact', visible: false });
+  expect(agentInfoCategoryState(overview.category, nodes, allOn, defaultPaths)).toBe('all');
+});
+
+test('legacy workspace category rules remain scoped to cwd and Overview All can reset them', () => {
+  const record = agent('root', null, { settings: { model: 'm-test', harness: 'h-test', provider: 'p-test', cwd: '/work' } });
+  const nodes = agentInfoCatalog([record]);
+  const overview = agentInfoPickerSections(nodes).find(section => section.category.id === 'overview')!;
+  const defaults = defaultAgentInfoFields(record).map(rule => rule.path);
+  const legacyOff = { path: '', scope: 'category' as const, categoryId: 'workspace', visible: false };
+  const legacyOn = { ...legacyOff, visible: true };
+  expect(agentInfoRuleState('/settings/cwd', [legacyOff], defaults)).toBe(false);
+  expect(agentInfoRuleState('/settings/cwd/future', [legacyOn])).toBe(true);
+  expect(agentInfoRuleState('/settings/model', [legacyOff], defaults)).toBe(true);
+  expect(agentInfoRuleState('/settings/provider', [legacyOff], defaults)).toBe(true);
+  expect(agentInfoCategoryState(overview.category, nodes, [legacyOff], defaults)).toBe('mixed');
+
+  const reset = toggleAgentInfoCategoryRule(overview.category.id, undefined, [legacyOff], 'mixed');
+  expect(reset).not.toContainEqual(legacyOff);
+  expect(reset).toContainEqual({ path: '', scope: 'category', categoryId: 'overview', visible: true });
+  expect(agentInfoRuleState('/settings/cwd', reset, defaults)).toBe(true);
+});
+
+test('picker exposes named and empty extension namespaces without global extensions controls', () => {
+  const record = agent('root', null, { settings: { extensions: {
+    'named-namespace': { namedField: 'named-value' },
+    '': { emptyField: 'empty-value' },
+  } } });
+  const nodes = agentInfoCatalog([record]);
+  const sections = agentInfoPickerSections(nodes);
+  const ids = agentInfoCategories(nodes).map(category => category.id);
+  expect(ids).not.toContain('extensions');
+  expect(sections.some(section => section.category.id === 'extensions')).toBe(false);
+  expect(sections.flatMap(section => section.nodes).some(node => node.path === '/settings/extensions')).toBe(false);
+
+  const namedCategory = agentInfoCategoryForParts(['settings', 'extensions', 'named-namespace']);
+  const named = sections.find(section => section.category.id === namedCategory.id)!;
+  expect(named.category.label).toContain('EXTENSION');
+  expect(named.equivalentSubtreePath).toBe('/settings/extensions/named-namespace');
+  expect(named.nodes.some(node => node.path === '/settings/extensions/named-namespace/namedField')).toBe(true);
+
+  const emptyCategory = agentInfoCategoryForParts(['settings', 'extensions', '']);
+  expect(emptyCategory.id).not.toBe('extensions');
+  expect(emptyCategory.id).not.toBe(namedCategory.id);
+  const empty = sections.find(section => section.category.id === emptyCategory.id)!;
+  expect(empty.equivalentSubtreePath).toBe('/settings/extensions/');
+  expect(empty.nodes.some(node => node.path === '/settings/extensions//emptyField')).toBe(true);
 });
 
 test('global catalog unions agents, applies future-safe subtree rules, and treats arrays as one field', () => {
@@ -298,8 +367,10 @@ test('subtree ownership follows decoded JSON Pointer category boundaries', () =>
   expect(agentInfoSubtreeOwner('')).toBeUndefined();
   expect(agentInfoSubtreeOwner('/settings')).toBeUndefined();
   expect(agentInfoSubtreeOwner('/settings/extensions')).toBeUndefined();
-  expect(agentInfoSubtreeOwner('/settings/extensions/')).toBe('extensions');
-  expect(agentInfoSubtreeOwner('/settings/cwd')).toBe('workspace');
+  const emptyExtension = agentInfoCategoryForParts(['settings', 'extensions', '']);
+  expect(emptyExtension.id).not.toBe('extensions');
+  expect(agentInfoSubtreeOwner('/settings/extensions/')).toBe(emptyExtension.id);
+  expect(agentInfoSubtreeOwner('/settings/cwd')).toBe('overview');
   expect(agentInfoSubtreeOwner('/settings/env')).toBe('harness-settings');
   expect(agentInfoSubtreeOwner('/settings/model')).toBe('overview');
   expect(agentInfoSubtreeOwner('/metadata')).toBe('metadata');
@@ -472,7 +543,6 @@ test('Overview All off beats a broad rule at its renderable root but preserves s
   const settingsScalar = { ...agent('scalar'), settings: 'settings-root-value' } as unknown as Agent;
   const nodes = agentInfoCatalog([settingsTree, settingsScalar]);
   const overview = agentInfoCategoryForParts(['settings']);
-  const workspace = agentInfoCategoryForParts(['settings', 'cwd']);
   const harness = agentInfoCategoryForParts(['settings', 'env', 'VAR']);
   const rootNode = nodes.find(node => node.path === '/settings')!;
   expect(rootNode.category.id).toBe(overview.id);
@@ -489,7 +559,7 @@ test('Overview All off beats a broad rule at its renderable root but preserves s
   expect(allOff).toContainEqual(harnessLocal);
   expect(agentInfoRuleState('/settings', allOff, [], overview.id)).toBe(false);
   expect(agentInfoCategoryState(overview, nodes, allOff)).toBe('none');
-  expect(agentInfoRuleState('/settings/cwd', allOff, [], workspace.id, workspace.scopePath)).toBe(true);
+  expect(agentInfoRuleState('/settings/cwd', allOff, [], overview.id)).toBe(false);
   expect(agentInfoRuleState('/settings/env/VAR', allOff, [], harness.id, harness.scopePath)).toBe(false);
 });
 
