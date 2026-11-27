@@ -84,6 +84,16 @@ function agentInfoPathParts(path: string): string[] {
 export function agentInfoCategoryForPath(path: string): AgentInfoCategory {
   return agentInfoCategoryForParts(agentInfoPathParts(path));
 }
+/** Return the category ID only when every path below this JSON Pointer stays in that category. */
+export function agentInfoSubtreeOwner(path: string): string | undefined {
+  const parts = agentInfoPathParts(path);
+  if (!parts.length || (parts[0] === 'settings' && parts.length === 1)) return undefined;
+  if (parts[0] === 'settings' && parts[1] === 'extensions') {
+    if (parts.length === 2) return undefined;
+    if (parts[2] === '') return 'extensions';
+  }
+  return agentInfoCategoryForParts(parts).id;
+}
 export function agentInfoCategories(nodes: readonly AgentInfoCatalogNode[] = []): AgentInfoCategory[] {
   const defaults = [['name'], ['settings', 'cwd'], ['sessionId'], ['revision'], ['settings', 'env'], ['metadata'], ['settings', 'extensions']]
     .map(parts => agentInfoCategoryForParts(parts));
@@ -185,16 +195,16 @@ export function toggleAgentInfoPathRule(path: string, scope: 'exact' | 'subtree'
   const visible = agentInfoNextRuleVisibility(scope, path, rules, currentState);
   return [...rules.filter(rule => rule.path !== path || rule.scope !== scope), { path, scope, visible }];
 }
-export function toggleAgentInfoCategoryRule(categoryId: string, equivalentSubtreePath: string | undefined, rules: readonly AgentInfoRule[], currentState: 'all' | 'none' | 'mixed'): AgentInfoRule[] {
-  const alias = equivalentSubtreePath ? [...rules].reverse().find(rule => rule.scope === 'subtree' && rule.path === equivalentSubtreePath) : undefined;
-  const category = [...rules].reverse().find(rule => rule.scope === 'category' && rule.categoryId === categoryId);
-  const baseline = alias ?? category;
-  const visible = baseline ? !baseline.visible : currentState !== 'all';
-  const retained = rules.filter(rule => !(rule.scope === 'category' && rule.categoryId === categoryId)
-    && !(equivalentSubtreePath && rule.scope === 'subtree' && rule.path === equivalentSubtreePath));
+export function toggleAgentInfoCategoryRule(categoryId: string, _equivalentSubtreePath: string | undefined, rules: readonly AgentInfoRule[], currentState: 'all' | 'none' | 'mixed'): AgentInfoRule[] {
+  const visible = currentState !== 'all';
+  const retained = rules.filter(rule => {
+    if (rule.scope === 'category') return rule.categoryId !== categoryId;
+    if (rule.scope === 'exact') return agentInfoCategoryForPath(rule.path).id !== categoryId;
+    return agentInfoSubtreeOwner(rule.path) !== categoryId;
+  });
   return [...retained, { path: '', scope: 'category', categoryId, visible }];
 }
-export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = [], categoryId = agentInfoCategoryForPath(path).id, categoryScopePath?: string): boolean {
+export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = [], categoryId = agentInfoCategoryForPath(path).id, _categoryScopePath?: string): boolean {
   let best = -1, bestScope = -1;
   let bestRule: AgentInfoRule | undefined;
   let visible = defaults.some(item => item === path || path.startsWith(`${item}/`));
@@ -210,15 +220,10 @@ export function agentInfoRuleState(path: string, rules: readonly (string | Agent
     const scopeRank = rule.scope === 'exact' ? 1 : 0;
     if (match && (rule.path.length > best || (rule.path.length === best && scopeRank >= bestScope))) { best = rule.path.length; bestScope = scopeRank; visible = rule.visible; bestRule = rule; }
   }
-  // Category rules override inherited subtree defaults only; equal-root aliases and more-specific path rules remain authoritative.
-  const boundary = categoryScopePath ?? agentInfoCategoryForPath(path).scopePath ?? path;
-  const bestIsStrictAncestor = bestRule?.scope === 'subtree' && bestRule.path !== boundary
-    && (bestRule.path === '' ? boundary.startsWith('/') : boundary.startsWith(`${bestRule.path}/`));
-  const bestIsCategoryLocalSubtree = bestRule?.scope === 'subtree'
-    && agentInfoCategoryForPath(bestRule.path).id === categoryId
-    && agentInfoCategoryForPath(`${bestRule.path}/__agent_info_probe__`).id === categoryId;
-  if (categoryVisible !== undefined && (best < 0 || (bestIsStrictAncestor && !bestIsCategoryLocalSubtree))) return categoryVisible;
-  return best >= 0 ? visible : categoryVisible ?? visible;
+  // Exact and category-owned subtree rules are exceptions; category policy replaces cross-category subtree defaults.
+  const categoryOverridesPathRule = !bestRule || (bestRule.scope === 'subtree' && agentInfoSubtreeOwner(bestRule.path) !== categoryId);
+  if (categoryVisible !== undefined && categoryOverridesPathRule) return categoryVisible;
+  return visible;
 }
 export function agentInfoCategoryState(category: AgentInfoCategory, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = []): 'all' | 'none' | 'mixed' {
   const fields = nodes.filter(candidate => candidate.category.id === category.id && (candidate.kind === 'field' || candidate.renderable === true));

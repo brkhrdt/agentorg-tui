@@ -4,7 +4,7 @@ import type { Agent } from '../src/protocol.js';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoPickerSections, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategories, agentInfoCategoryForParts, agentInfoCategoryState, agentInfoNextRuleVisibility, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoPickerSections, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSubtreeOwner, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -292,6 +292,29 @@ test('path toggles reject paths beyond the persisted Agent Info limit', () => {
   expect(() => toggleAgentInfoPathRule(rejected, 'exact', original, 'none')).toThrow();
   expect(() => toggleAgentInfoPathRule(rejected, 'subtree', original, 'none')).toThrow();
   expect(original).toEqual([{ path: '/existing', scope: 'exact', visible: false }]);
+});
+
+test('subtree ownership follows decoded JSON Pointer category boundaries', () => {
+  expect(agentInfoSubtreeOwner('')).toBeUndefined();
+  expect(agentInfoSubtreeOwner('/settings')).toBeUndefined();
+  expect(agentInfoSubtreeOwner('/settings/extensions')).toBeUndefined();
+  expect(agentInfoSubtreeOwner('/settings/extensions/')).toBe('extensions');
+  expect(agentInfoSubtreeOwner('/settings/cwd')).toBe('workspace');
+  expect(agentInfoSubtreeOwner('/settings/env')).toBe('harness-settings');
+  expect(agentInfoSubtreeOwner('/settings/model')).toBe('overview');
+  expect(agentInfoSubtreeOwner('/metadata')).toBe('metadata');
+  expect(agentInfoSubtreeOwner('/revision')).toBe('core:agent');
+
+  const extensionParts = ['settings', 'extensions', 'team/a~.b'];
+  const extensionPath = agentInfoPath(extensionParts);
+  const extensionCategory = agentInfoCategoryForParts(extensionParts);
+  expect(agentInfoSubtreeOwner(extensionPath)).toBe(extensionCategory.id);
+  expect(agentInfoSubtreeOwner(`${extensionPath}/nested/dot.name`)).toBe(extensionCategory.id);
+  const unknownRoot = 'future/a~.b';
+  const unknownPath = agentInfoPath([unknownRoot]);
+  const unknownCategory = agentInfoCategoryForParts([unknownRoot]);
+  expect(agentInfoSubtreeOwner(unknownPath)).toBe(unknownCategory.id);
+  expect(agentInfoSubtreeOwner(`${unknownPath}/child`)).toBe(unknownCategory.id);
 });
 
 test('category rules preserve category-local subtree exceptions without a scope root', () => {

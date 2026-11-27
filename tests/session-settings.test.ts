@@ -120,11 +120,11 @@ test('long escaped category IDs persist without generating an oversized subtree 
 
     const exact = { path: `${boundary}/nested/value`, scope: 'exact' as const, visible: true };
     const deeper = { path: `${boundary}/nested`, scope: 'subtree' as const, visible: true };
-    const off = toggleAgentInfoCategoryRule(category.id, boundary, [broader, exact, deeper], 'mixed');
-    expect(off).toContainEqual(exact);
-    expect(off).toContainEqual(deeper);
-    expect(off.filter(rule => rule !== exact && rule !== deeper).every(rule => rule.path.length <= 2048)).toBe(true);
-    expect(agentInfoRuleState(field, off, [], category.id, boundary)).toBe(true); // Exact/deeper exceptions retain precedence.
+    const mixedToAll = toggleAgentInfoCategoryRule(category.id, boundary, [broader, exact, deeper], 'mixed');
+    expect(mixedToAll).not.toContainEqual(exact);
+    expect(mixedToAll).not.toContainEqual(deeper);
+    expect(mixedToAll.every(rule => rule.path.length <= 2048)).toBe(true);
+    expect(agentInfoRuleState(field, mixedToAll, [], category.id, boundary)).toBe(true);
   } finally { await mock.close(); }
 });
 

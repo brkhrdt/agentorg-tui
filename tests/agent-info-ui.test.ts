@@ -238,6 +238,96 @@ test('oversized Info field toggle reports a notice without changing the draft or
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
+test('category All follows displayed state and preserves its selected row and viewport anchor', async () => {
+  const env = Object.fromEntries(Array.from({ length: 42 }, (_, index) => [`VAR_${index}`, `value-${index}`]));
+  const fixture = agent('root', null, { settings: {
+    harness: 'fixture', model: 'fixture-model', cwd: '/work', env,
+    extensions: { generic: { first: 'one', second: 'two' } },
+  } });
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+  });
+  const client = terminalClient(mock.path, mock.directory);
+  const readFrame = () => {
+    const screen = client.screen();
+    const lines = screen.split('\n');
+    const row = lines.findIndex((_, index) => client.cell(index, 0)?.getBgColor() === 4);
+    const selected = row < 0 ? '' : (lines[row] ?? '').trim();
+    return {
+      screen, selected, row,
+      identity: `${row}:${selected.replace(/^\[(?: |x|~)\]\s*/, '')}`,
+      viewportAnchor: screen.replace(/\[(?: |x|~)\]/g, '[ ]'),
+    };
+  };
+  const isExtensionAll = (frame: ReturnType<typeof readFrame>, checked: ' ' | 'x' | '~') =>
+    frame.selected === `[${checked}] All · EXTENSION · generic`;
+  const waitForFrame = async (
+    before: ReturnType<typeof readFrame>,
+    description: string,
+    predicate: (frame: ReturnType<typeof readFrame>) => boolean,
+    change: 'selection' | 'screen' = 'selection',
+  ) => {
+    let latest = before;
+    try {
+      await waitFor(() => {
+        latest = readFrame();
+        const transitioned = change === 'selection' ? latest.identity !== before.identity : latest.screen !== before.screen;
+        return transitioned && predicate(latest);
+      }, 5000);
+    } catch {
+      throw new Error(`Timed out waiting for ${description}.\nBefore frame:\n${before.screen}\nLatest frame:\n${latest.screen}\nDiagnostics:\n${client.diagnostics()}`);
+    }
+    return latest;
+  };
+  const waitForScreen = (before: ReturnType<typeof readFrame>, text: string) =>
+    waitForFrame(before, `screen containing ${text}`, frame => frame.screen.includes(text), 'screen');
+  try {
+    let frame = readFrame();
+    try { await waitFor(() => {
+      frame = readFrame();
+      return /^root(?:\s|$)/.test(frame.selected);
+    }); } catch { throw new Error(`Selected root readiness gate failed:\n${frame.screen}\n${client.diagnostics()}`); }
+
+    let before = frame;
+    client.keys('a'); frame = await waitForScreen(before, 'Agent actions · root');
+    before = frame;
+    client.keys('i'); frame = await waitForScreen(before, 'Agent info · root');
+    before = frame;
+    client.keys('f'); frame = await waitForScreen(before, 'Agent Info visibility · all agents · CLIENT ONLY');
+    for (let index = 0; index < 100 && !isExtensionAll(frame, ' '); index++) {
+      before = frame;
+      client.keys('\u001b[B');
+      frame = await waitForFrame(before, 'next highlighted picker row while locating extension All', candidate => candidate.identity !== before.identity);
+    }
+    expect(isExtensionAll(frame, ' '), `Expected unchecked extension All row.\n${frame.screen}\n${client.diagnostics()}`).toBe(true);
+
+    before = frame;
+    client.keys('\u001b[B');
+    frame = await waitForFrame(before, 'unchecked first extension field', candidate => candidate.selected === '[ ] first');
+    const fieldAnchor = frame.viewportAnchor;
+    before = frame;
+    client.keys(' ');
+    frame = await waitForFrame(before, 'first field checked while selection and viewport stay fixed', candidate =>
+      candidate.selected === '[x] first' && candidate.identity === before.identity && candidate.viewportAnchor === fieldAnchor, 'screen');
+
+    before = frame;
+    client.keys('\u001b[A');
+    frame = await waitForFrame(before, 'extension All becomes mixed after individual field edit', candidate => isExtensionAll(candidate, '~'));
+    const allIdentity = frame.identity;
+    const allViewportAnchor = frame.viewportAnchor;
+    before = frame;
+    client.keys(' ');
+    frame = await waitForFrame(before, 'All on with selected All row and viewport anchor stable', candidate =>
+      isExtensionAll(candidate, 'x') && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
+    before = frame;
+    client.keys(' ');
+    frame = await waitForFrame(before, 'All off with selected All row and viewport anchor stable', candidate =>
+      isExtensionAll(candidate, ' ') && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
+    expect(frame.screen).toContain('Agent Info visibility · all agents · CLIENT ONLY');
+  } finally { await client.close(); await mock.close(); }
+}, 20_000);
+
 test('diagnostic: key handling in the empty tree is distinct from post-readiness routing', async () => {
   const fixture = agent('root');
   let released = false;
