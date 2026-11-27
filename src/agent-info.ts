@@ -2,16 +2,16 @@ import type { Agent } from './protocol.js';
 import { clean } from './render.js';
 
 const sections = [
-  ['AGENT', [
+  ['AGENT', 'agent', [
     ['name', 'Name'], ['id', 'ID'], ['parentId', 'Parent ID'], ['state', 'State'],
     ['revision', 'Revision'], ['createdAt', 'Created'], ['updatedAt', 'Updated'],
     ['removedAt', 'Removed'], ['error', 'Error'],
   ]],
-  ['SESSION', [['sessionId', 'Session ID'], ['sessionNumber', 'Session number'], ['generation', 'Generation']]],
-  ['HARNESS SETTINGS', [['settings', 'Settings']]],
-  ['METADATA / PLUGIN STATE', [['metadata', 'Metadata']]],
+  ['SESSION', 'session', [['sessionId', 'Session ID'], ['sessionNumber', 'Session number'], ['generation', 'Generation']]],
+  ['HARNESS SETTINGS', 'harness-settings', [['settings', 'Settings']]],
+  ['METADATA / PLUGIN STATE', 'metadata', [['metadata', 'Metadata']]],
 ] as const;
-const known = new Set<string>(sections.flatMap(([, fields]) => fields.map(([key]) => key)));
+const known = new Set<string>(sections.flatMap(([, , fields]) => fields.map(([key]) => key)));
 
 // Keep plugin/map keys intact, including keys that would otherwise look like
 // several lines or an empty label. Values are never clipped or summarized.
@@ -72,9 +72,9 @@ export function agentInfoCategoryForParts(parts: readonly string[]): AgentInfoCa
   if (['name', 'id', 'parentId', 'state'].includes(root)) return { id: 'overview', label: 'OVERVIEW' };
   if (['sessionId', 'sessionNumber', 'generation'].includes(root)) return { id: 'session', label: 'SESSION' };
   if (root === 'metadata') return { id: 'metadata', label: 'METADATA / PLUGIN STATE' };
-  const coreSection = sections.find(([ , fields ]) => fields.some(([key]) => key === root));
-  if (coreSection) return { id: `core-section:${sections.indexOf(coreSection)}`, label: coreSection[0] };
-  return { id: `plugin:${agentInfoPath([root])}`, label: `PLUGIN · ${root}` };
+  const coreSection = sections.find(([ , , fields ]) => fields.some(([key]) => key === root));
+  if (coreSection) return { id: `core:${coreSection[1]}`, label: coreSection[0] };
+  return { id: `agent-field:${agentInfoPath([root])}`, label: `PLUGIN · ${root}` };
 }
 export function agentInfoCategoryForPath(path: string): AgentInfoCategory {
   const parts = path.split('/').slice(1).map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
@@ -84,7 +84,7 @@ export function agentInfoCategories(nodes: readonly AgentInfoCatalogNode[] = [])
   const defaults = [['name'], ['settings', 'cwd'], ['sessionId'], ['revision'], ['settings', 'env'], ['metadata'], ['settings', 'extensions']]
     .map(parts => agentInfoCategoryForParts(parts));
   const categories = [...new Map([...defaults, ...nodes.map(node => node.category)].map(category => [category.id, category])).values()];
-  const priority = ['overview', 'workspace', 'session', 'core-section:0', 'harness-settings', 'metadata', 'extensions'];
+  const priority = ['overview', 'workspace', 'session', 'core:agent', 'harness-settings', 'metadata', 'extensions'];
   return categories.sort((a, b) => {
     const ai = priority.indexOf(a.id), bi = priority.indexOf(b.id);
     return (ai < 0 ? priority.length : ai) - (bi < 0 ? priority.length : bi) || a.id.localeCompare(b.id);
@@ -183,7 +183,7 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
     lines.push(`@${clean(agent.name).replace(/[\r\n]/g, ' ')}  ● ${clean(state).replace(/[\r\n]/g, ' ')}`, '─'.repeat(48));
     const defaults = visibleFields === undefined ? defaultAgentInfoFields(agent).map(rule => rule.path) : defaultFields;
     const visible = (path: string): boolean => agentInfoRuleState(path, visibleFields, defaults);
-    const labels = new Map<string, string>(sections.flatMap(([, fields]) => fields.map(([key, label]) => [key, label])));
+    const labels = new Map<string, string>(sections.flatMap(([, , fields]) => fields.map(([key, label]) => [key, label])));
     const walk = (value: unknown, parts: string[], output: string[]): void => {
       const path = agentInfoPath(parts);
       if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -220,7 +220,7 @@ export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: reado
     lines.push('', showAll ? '0 fields hidden · all fields shown temporarily · a hide again · f choose fields' : `${hidden} fields hidden · a show all · f choose fields`);
     return style(lines.join('\n'));
   }
-  for (const [heading, fields] of sections) {
+  for (const [heading, , fields] of sections) {
     const present = fields.filter(([key]) => Object.hasOwn(agent, key));
     if (!present.length) continue;
     if (lines.length) lines.push('');

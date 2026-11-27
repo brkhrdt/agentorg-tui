@@ -162,7 +162,7 @@ test('generic categories span core fields and future extension fields across age
 test('display-label collisions retain separate category identities and summary groups', () => {
   const record = agent('root', null, { 'a\nb': { first: 'one' }, 'a b': { second: 'two' } });
   const nodes = agentInfoCatalog([record]);
-  const categories = agentInfoCategories(nodes).filter(category => category.id.startsWith('plugin:'));
+  const categories = agentInfoCategories(nodes).filter(category => category.id.startsWith('agent-field:'));
   expect(categories.map(category => category.id).length).toBe(2);
   expect(categories.map(category => category.label.replace(/[\r\n]/g, ' '))).toEqual(['PLUGIN · a b', 'PLUGIN · a b']);
   const summary = renderAgentInfo(record, false, agentInfoFields(record).map(field => field.path));
