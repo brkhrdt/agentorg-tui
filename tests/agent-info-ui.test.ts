@@ -231,8 +231,7 @@ test('oversized Info field toggle reports a notice without changing the draft or
     expect(metadataAll(frame)).toBe(true);
     before = frame;
     client.keys('\u001b[B');
-    frame = await waitForFrame(before, 'return to the same oversized field unchecked', candidate =>
-      candidate.identity !== uncheckedFieldIdentity && oversizedUnchecked(candidate));
+    frame = await waitForFrame(before, 'return to the same oversized field unchecked', oversizedUnchecked);
     expect(oversizedUnchecked(frame)).toBe(true);
     expect(frame.selected.startsWith('[ ] ')).toBe(true);
     expect(frame.screen).toContain('Agent Info visibility · all agents · CLIENT ONLY');
