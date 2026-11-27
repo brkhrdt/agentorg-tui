@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoRuleState, agentInfoSectionRunKey, defaultAgentInfoFields, renderAgentInfo, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoRuleState, agentInfoSectionRunKey, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -194,7 +194,7 @@ export class UI {
   private rawListScroll = 0;
   private rawScroll = 0;
   private view: View = 'tree';
-  private keyContext?: { view: View; index: number; infoAnchor?: string };
+  private keyContext?: { view: View; index: number; infoAnchor?: string; infoAnchorFields?: string[] };
   private keyActions: KeyAction[] = [];
   private selectedAgent?: string;
   private collapsedAgentIds = new Set<string>();
@@ -1195,12 +1195,22 @@ export class UI {
     if (this.view === 'keys' || this.sending) return;
     this.keyActions = this.contextActions();
     if (!this.keyActions.length) return;
-    const visibleRow = this.view === 'agent-info-fields' ? this.infoPickerRenderedRowKeys[this.menu.childBase] : undefined;
-    this.keyContext = { view: this.view, index: this.menuIndex, ...(visibleRow ? { infoAnchor: visibleRow } : {}) };
+    const infoAnchor = this.view === 'agent-info-fields' ? this.captureInfoPickerAnchor() : undefined;
+    this.keyContext = { view: this.view, index: this.menuIndex, ...(infoAnchor?.key ? { infoAnchor: infoAnchor.key } : {}), ...(infoAnchor?.sectionFields ? { infoAnchorFields: infoAnchor.sectionFields } : {}) };
     this.setView('keys');
   }
-  private restoreInfoPickerViewport(anchorKey?: string): void {
-    const anchored = anchorKey ? this.infoPickerRenderedRowKeys.indexOf(anchorKey) : -1;
+  private captureInfoPickerAnchor(): { key?: string; sectionFields?: string[] } {
+    const row = this.menu.childBase;
+    const key = this.infoPickerRenderedRowKeys[row];
+    if (!key) return {};
+    if (!key.startsWith('header:')) return { key };
+    const sectionFields: string[] = [];
+    for (let index = row + 1; index < this.infoPickerRenderedRowKeys.length && !this.infoPickerRenderedRowKeys[index]!.startsWith('header:'); index++) sectionFields.push(this.infoPickerRenderedRowKeys[index]!);
+    return { key, sectionFields };
+  }
+  private restoreInfoPickerViewport(anchorKey?: string, sectionFields: readonly string[] = []): void {
+    const resolved = anchorKey ? resolveInfoPickerAnchor(this.infoPickerRenderedRowKeys, anchorKey, sectionFields) : undefined;
+    const anchored = resolved ? this.infoPickerRenderedRowKeys.indexOf(resolved) : -1;
     const origin = anchored >= 0 ? anchored : this.menu.childBase;
     const visibleRows = Math.max(1, Number(this.menu.height) - Number(this.menu.iheight));
     restoreListViewportOrigin(this.menu as unknown as { childBase: number; childOffset: number }, origin, this.menuIndex, visibleRows, this.infoPickerRenderedRows.length);
@@ -1211,7 +1221,7 @@ export class UI {
     if (!context) return;
     this.setView(context.view); this.menuIndex = context.index; this.draw();
     if (context.view === 'agent-info-fields' && context.infoAnchor) {
-      this.restoreInfoPickerViewport(context.infoAnchor);
+      this.restoreInfoPickerViewport(context.infoAnchor, context.infoAnchorFields);
     }
   }
   private invokeKey(key: string): void {
@@ -2701,7 +2711,7 @@ export class UI {
     } else if (this.view === 'agent-info-fields') {
       const refreshedNodes = agentInfoCatalog(store.agents.values());
       const structureChanged = JSON.stringify(refreshedNodes) !== JSON.stringify(this.infoPickerNodes);
-      const oldAnchor = this.infoPickerRenderedRowKeys[this.menu.childBase];
+      const oldAnchor = this.captureInfoPickerAnchor();
       if (structureChanged) this.infoPickerNodes = refreshedNodes;
       const nodes = this.infoPickerNodes;
       this.updating = true;
@@ -2740,7 +2750,7 @@ export class UI {
         this.menuIndex = this.infoPickerIndices[selectedIndex] ?? 0;
         this.menu.select(this.menuIndex);
       }
-      if (structureChanged || !this.infoPickerKeepViewport) this.restoreInfoPickerViewport(oldAnchor);
+      if (structureChanged || !this.infoPickerKeepViewport) this.restoreInfoPickerViewport(oldAnchor.key, oldAnchor.sectionFields);
       this.infoPickerKeepViewport = false;
       this.updating = false;
       this.footer.setContent(' ↑↓ select  Space toggle field / subtree  s Save  Esc Cancel · mixed = partial');

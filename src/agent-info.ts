@@ -34,6 +34,15 @@ export function restoreListViewportOrigin(list: { childBase: number; childOffset
 export function agentInfoSectionRunKey(group: string, ordinal: number): string {
   return `header:${group}:run:${ordinal}`;
 }
+export function resolveInfoPickerAnchor(rowKeys: readonly string[], anchorKey: string, sectionFields: readonly string[] = []): string | undefined {
+  if (!anchorKey.startsWith('header:')) return rowKeys.includes(anchorKey) ? anchorKey : undefined;
+  for (const field of sectionFields) {
+    const index = rowKeys.indexOf(field);
+    if (index < 0) continue;
+    for (let row = index; row >= 0; row--) if (rowKeys[row]!.startsWith('header:')) return rowKeys[row];
+  }
+  return undefined;
+}
 function blessedLiteral(text: string): string {
   return text.replace(/[{}]/g, character => character === '{' ? '{open}' : '{close}');
 }

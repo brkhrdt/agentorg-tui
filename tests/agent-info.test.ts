@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { PassThrough } from 'node:stream';
 import blessed from 'blessed';
 import stripAnsi from 'strip-ansi';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, renderAgentInfo, restoreListViewportOrigin } from '../src/agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoFields, agentInfoPath, agentInfoRuleState, agentInfoSectionRunKey, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin } from '../src/agent-info.js';
 import { agent } from './helpers.js';
 
 test('agent info includes every public field, session identity and nested plugin data', () => {
@@ -115,6 +115,10 @@ test('group checkbox state includes renderable empty-object paths and viewport a
   expect(viewport.childBase).toBe(47); // clamp shrinking 60→55 rows to the last full page
   expect(agentInfoSectionRunKey('AGENT', 1)).toBe('header:AGENT:run:1');
   expect(agentInfoSectionRunKey('AGENT', 1)).not.toBe(agentInfoSectionRunKey('AGENT', 2));
+  const splitRows = ['header:AGENT:run:3', '/name', '/state'];
+  expect(resolveInfoPickerAnchor(splitRows, 'header:AGENT:run:2', ['/name', '/state'])).toBe('header:AGENT:run:3');
+  const mergedRows = ['header:AGENT:run:2', '/new-field', '/name', '/state'];
+  expect(resolveInfoPickerAnchor(mergedRows, 'header:AGENT:run:3', ['/name', '/state'])).toBe('header:AGENT:run:2');
   const viewportScreen = blessed.screen({ input: new PassThrough(), output: new PassThrough(), terminal: 'xterm-256color', smartCSR: false, warnings: false });
   try {
     const list = blessed.list({ parent: viewportScreen, top: 0, height: 8, width: 30, keys: false, items: Array.from({ length: 60 }, (_, i) => `row ${i}`) });
