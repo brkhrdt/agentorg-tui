@@ -320,7 +320,7 @@ test('category rules override only broader subtree ancestors, not aliases or des
 });
 
 test('category All derives from displayed state and clears category-owned path overrides', () => {
-  const record = agent('root', null, { settings: { extensions: { comet: { nested: { flag: 'one', other: 'two' } } } } });
+  const record = agent('root', null, { settings: { harness: 'fixture', extensions: { comet: { nested: { flag: 'one', other: 'two' } } } } });
   const nodes = agentInfoCatalog([record]);
   const category = agentInfoCategoryForParts(['settings', 'extensions', 'comet']);
   const section = agentInfoPickerSections(nodes).find(item => item.category.id === category.id)!;
@@ -370,7 +370,7 @@ test('category All derives from displayed state and clears category-owned path o
 });
 
 test('category All normalizes aliases and local overrides, then resets exact and subtree edits', () => {
-  const record = agent('root', null, { settings: { extensions: { generic: { branch: { first: 'one', second: 'two' }, other: 'three' } } } });
+  const record = agent('root', null, { settings: { harness: 'fixture', extensions: { generic: { branch: { first: 'one', second: 'two' }, other: 'three' } } } });
   const nodes = agentInfoCatalog([record]);
   const category = agentInfoCategoryForParts(['settings', 'extensions', 'generic']);
   const section = agentInfoPickerSections(nodes).find(item => item.category.id === category.id)!;
@@ -382,10 +382,10 @@ test('category All normalizes aliases and local overrides, then resets exact and
   const future = `${root}/future/field`;
   const sibling = agentInfoCategoryForParts(['settings', 'extensions', 'sibling']);
   const broad = { path: '/settings/extensions', scope: 'subtree' as const, visible: true };
-  const alias = { path: root, scope: 'subtree' as const, visible: true };
+  const alias = { path: root, scope: 'subtree' as const, visible: false };
   const localSubtree = { path: branch, scope: 'subtree' as const, visible: false };
   const exact = { path: first, scope: 'exact' as const, visible: true };
-  const categoryRule = { path: '', scope: 'category' as const, categoryId: category.id, visible: true };
+  const categoryRule = { path: '', scope: 'category' as const, categoryId: category.id, visible: false };
   const mixedRules = [broad, alias, localSubtree, exact, categoryRule];
   expect(agentInfoCategoryState(category, nodes, mixedRules)).toBe('mixed');
 
@@ -414,13 +414,38 @@ test('category All normalizes aliases and local overrides, then resets exact and
   const allOff = toggleAgentInfoCategoryRule(category.id, root, subtreeReset, 'all');
   expect(agentInfoCategoryState(category, nodes, allOff)).toBe('none');
   expect(allOff).toContainEqual(broad);
+  expect(agentInfoRuleState(future, allOff, [], category.id, root)).toBe(false);
   expect(agentInfoRuleState(`${sibling.scopePath}/future`, allOff, [], sibling.id, sibling.scopePath)).toBe(true);
   const noneToAll = toggleAgentInfoCategoryRule(category.id, root, allOff, 'none');
   expect(agentInfoCategoryState(category, nodes, noneToAll)).toBe('all');
 });
 
-test('Overview All overrides a broad settings subtree at its visible root but preserves sibling categories', () => {
-  const settingsTree = agent('tree', null, { settings: { model: 'fixture', cwd: '/work', env: { VAR: 'value' } } });
+test('Overview All removes exact exceptions while preserving the Harness Settings local rule', () => {
+  const settingsTree = agent('tree', null, { settings: { model: 'fixture', harness: 'fixture', cwd: '/work', env: { VAR: 'value' } } });
+  // Malformed-snapshot coverage: a second record has scalar settings, so /settings is also a renderable Overview value.
+  const settingsScalar = { ...agent('scalar'), settings: 'settings-root-value' } as unknown as Agent;
+  const nodes = agentInfoCatalog([settingsTree, settingsScalar]);
+  const overview = agentInfoCategoryForParts(['settings']);
+  const broad = { path: '/settings', scope: 'subtree' as const, visible: true };
+  const harnessLocal = { path: '/settings/env', scope: 'subtree' as const, visible: false };
+  const nameExact = { path: '/name', scope: 'exact' as const, visible: true };
+  const modelExact = { path: '/settings/model', scope: 'exact' as const, visible: false };
+  const categoryOff = { path: '', scope: 'category' as const, categoryId: overview.id, visible: false };
+  const rules = [broad, harnessLocal, nameExact, modelExact, categoryOff];
+  expect(agentInfoCategoryState(overview, nodes, rules)).toBe('mixed');
+
+  const allOn = toggleAgentInfoCategoryRule(overview.id, undefined, rules, 'mixed');
+  expect(allOn).toContainEqual({ ...categoryOff, visible: true });
+  expect(allOn).toContainEqual(broad);
+  expect(allOn).toContainEqual(harnessLocal);
+  expect(allOn).not.toContainEqual(nameExact);
+  expect(allOn).not.toContainEqual(modelExact);
+  expect(agentInfoCategoryState(overview, nodes, allOn)).toBe('all');
+});
+
+test('Overview All off beats a broad rule at its renderable root but preserves sibling effects', () => {
+  const settingsTree = agent('tree', null, { settings: { model: 'fixture', harness: 'fixture', cwd: '/work', env: { VAR: 'value' } } });
+  // Malformed-snapshot coverage makes /settings a visible Overview value as well as a cross-category subtree root.
   const settingsScalar = { ...agent('scalar'), settings: 'settings-root-value' } as unknown as Agent;
   const nodes = agentInfoCatalog([settingsTree, settingsScalar]);
   const overview = agentInfoCategoryForParts(['settings']);
@@ -432,14 +457,17 @@ test('Overview All overrides a broad settings subtree at its visible root but pr
   expect(rootNode.renderable).toBe(true);
 
   const broad = { path: '/settings', scope: 'subtree' as const, visible: true };
+  const harnessLocal = { path: '/settings/env', scope: 'subtree' as const, visible: false };
   const categoryOn = { path: '', scope: 'category' as const, categoryId: overview.id, visible: true };
-  const allRules = [broad, categoryOn];
+  const allRules = [broad, harnessLocal, categoryOn];
   expect(agentInfoCategoryState(overview, nodes, allRules)).toBe('all');
   const allOff = toggleAgentInfoCategoryRule(overview.id, undefined, allRules, 'all');
   expect(allOff).toContainEqual(broad);
+  expect(allOff).toContainEqual(harnessLocal);
+  expect(agentInfoRuleState('/settings', allOff, [], overview.id)).toBe(false);
   expect(agentInfoCategoryState(overview, nodes, allOff)).toBe('none');
   expect(agentInfoRuleState('/settings/cwd', allOff, [], workspace.id, workspace.scopePath)).toBe(true);
-  expect(agentInfoRuleState('/settings/env/VAR', allOff, [], harness.id, harness.scopePath)).toBe(true);
+  expect(agentInfoRuleState('/settings/env/VAR', allOff, [], harness.id, harness.scopePath)).toBe(false);
 });
 
 test('display-label collisions retain separate category identities and summary groups', () => {
