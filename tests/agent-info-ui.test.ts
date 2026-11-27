@@ -82,7 +82,8 @@ test('invented extension fields appear in summary and grouped picker, and visibi
   });
   const client = terminalClient(mock.path, mock.directory);
   try {
-    await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4));
+    try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
+    catch { throw new Error(`Selected root readiness gate failed:\n${client.diagnostics()}`); }
     client.keys('i');
     try { await client.visible('Agent info · root'); }
     catch { throw new Error(`Agent Info did not open after selected root row was ready:\n${client.diagnostics()}`); }
@@ -100,22 +101,34 @@ test('invented extension fields appear in summary and grouped picker, and visibi
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
-test('diagnostic: early Agent Info input is distinguished from routing after a selected root is ready', async () => {
+test('diagnostic: key handling in the empty tree is distinct from post-readiness routing', async () => {
   const fixture = agent('root');
+  let released = false;
+  const pendingSnapshots: Array<() => void> = [];
   const mock = await mockServer((socket, request) => {
-    if (request.method === 'organization.snapshot') setTimeout(() => respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] }), 300);
-    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+    if (request.method === 'organization.snapshot') {
+      const sendSnapshot = () => respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] });
+      if (released) sendSnapshot(); else pendingSnapshots.push(sendSnapshot);
+    } else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
   });
   const client = terminalClient(mock.path, mock.directory);
   try {
     await client.visible('No active agents.');
-    const emptyFrame = client.diagnostics();
-    client.keys('i'); // Deliberately too early: there is no selected agent yet.
-    await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4));
+    client.keys('a'); await client.visible('Create root');
+    client.keys('?'); await client.visible('Keys · actions');
+    client.keys('\x1b'); await client.visible('Agent actions · empty organization');
+    client.keys('\x1b'); await client.visible('No active agents.');
+    client.keys('i');
+    client.keys('?'); await client.visible('Keys · tree'); // Proves the empty-tree `i` was processed as a no-op.
+    client.keys('\x1b'); await client.visible('No active agents.');
+    released = true;
+    for (const sendSnapshot of pendingSnapshots.splice(0)) sendSnapshot();
+    try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
+    catch { throw new Error(`Root readiness gate failed after releasing snapshot:\n${client.diagnostics()}`); }
     const readyFrame = client.diagnostics();
     client.keys('i');
     try { await client.visible('Agent info · root'); }
-    catch { throw new Error(`Post-readiness Agent Info routing failed. Before snapshot:\n${emptyFrame}\nSelected root ready:\n${readyFrame}\nAfter second i:\n${client.diagnostics()}`); }
+    catch { throw new Error(`Post-readiness Agent Info routing failed. Selected root ready:\n${readyFrame}\nAfter i:\n${client.diagnostics()}`); }
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
