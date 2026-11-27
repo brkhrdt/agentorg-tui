@@ -327,16 +327,23 @@ test('category All replaces only an equivalent legacy subtree baseline', () => {
   expect(on).toContainEqual(ancestor);
   expect(on).toContainEqual(descendant);
   expect(on).toContainEqual(exception);
-  for (const broadOnly of [[broader, ancestor, exception], [ancestor, broader, exception]]) {
-    expect(agentInfoCategoryState(category, nodes, broadOnly)).toBe('mixed');
-    const broadOnlyOff = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnly, 'mixed');
-    expect(broadOnlyOff.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
-    expect(broadOnlyOff).toContainEqual(broader);
-    expect(broadOnlyOff).toContainEqual(ancestor);
-    expect(agentInfoCategoryState(category, nodes, broadOnlyOff)).toBe('none');
-    const broadOnlyOn = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, broadOnlyOff, 'none');
-    expect(broadOnlyOn.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
-    expect(agentInfoCategoryState(category, nodes, broadOnlyOn)).toBe('mixed');
+  for (const mixedBroadRules of [[broader, ancestor, exception], [ancestor, broader, exception]]) {
+    expect(agentInfoCategoryState(category, nodes, mixedBroadRules)).toBe('mixed');
+    const mixedToAll = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, mixedBroadRules, 'mixed');
+    expect(mixedToAll).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: true });
+    expect(mixedToAll).toContainEqual(broader);
+    expect(mixedToAll).toContainEqual(ancestor);
+    expect(mixedToAll).toContainEqual(exception);
+    expect(mixedToAll.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
+    expect(agentInfoCategoryState(category, nodes, mixedToAll)).toBe('mixed');
+  }
+  for (const allBroadRules of [[broader, ancestor], [ancestor, broader]]) {
+    expect(agentInfoCategoryState(category, nodes, allBroadRules)).toBe('all');
+    const allToOff = toggleAgentInfoCategoryRule(category.id, section.equivalentSubtreePath, allBroadRules, 'all');
+    expect(allToOff).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: false });
+    expect(allToOff).toContainEqual(broader);
+    expect(allToOff).toContainEqual(ancestor);
+    expect(agentInfoCategoryState(category, nodes, allToOff)).toBe('none');
   }
 });
 

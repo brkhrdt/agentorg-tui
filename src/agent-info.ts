@@ -186,11 +186,7 @@ export function toggleAgentInfoPathRule(path: string, scope: 'exact' | 'subtree'
 export function toggleAgentInfoCategoryRule(categoryId: string, equivalentSubtreePath: string | undefined, rules: readonly AgentInfoRule[], currentState: 'all' | 'none' | 'mixed'): AgentInfoRule[] {
   const alias = equivalentSubtreePath ? [...rules].reverse().find(rule => rule.scope === 'subtree' && rule.path === equivalentSubtreePath) : undefined;
   const category = [...rules].reverse().find(rule => rule.scope === 'category' && rule.categoryId === categoryId);
-  const broader = equivalentSubtreePath ? rules.reduce<AgentInfoRule | undefined>((best, rule) => {
-    const isAncestor = rule.path !== equivalentSubtreePath && (rule.path === '' || equivalentSubtreePath.startsWith(`${rule.path}/`));
-    return rule.scope === 'subtree' && isAncestor && (!best || rule.path.length >= best.path.length) ? rule : best;
-  }, undefined) : undefined;
-  const baseline = alias ?? category ?? broader;
+  const baseline = alias ?? category;
   const visible = baseline ? !baseline.visible : currentState !== 'all';
   const retained = rules.filter(rule => !(rule.scope === 'category' && rule.categoryId === categoryId)
     && !(equivalentSubtreePath && rule.scope === 'subtree' && rule.path === equivalentSubtreePath));
