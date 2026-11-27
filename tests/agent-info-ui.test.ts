@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { agent, event, mockServer, respond, send, waitFor } from './helpers.js';
 import { MAX_AGENT_INFO_PATH_LENGTH } from '../src/agent-info-settings.js';
 import { terminalClient } from './terminal.js';
@@ -433,6 +435,56 @@ test('Agent Info visibility opens from Agent Info and Settings, not the tree sho
     before = frame;
     client.keys('f');
     frame = await waitForFrame(before, 'picker opened from Settings', screen => screen.includes('Agent Info visibility · all agents · CLIENT ONLY'));
+  } finally { await client.close(); await mock.close(); }
+}, 20_000);
+
+test('opening and saving Agent Info fields leaves legacy visibility rules unchanged', async () => {
+  const fixture = agent('root', null, { settings: {
+    harness: 'fixture', model: 'fixture-model', cwd: '/work',
+    extensions: { named: { value: 'extension-value' } },
+  } });
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+  });
+  const configPath = join(mock.directory, 'config.json');
+  const rules = [
+    { path: '', scope: 'category', categoryId: 'workspace', visible: false },
+    { path: '', scope: 'category', categoryId: 'extensions', visible: false },
+    { path: '/settings/extensions', scope: 'subtree', visible: false },
+  ];
+  await writeFile(configPath, JSON.stringify({ levels: {}, agentInfoVisibleFields: rules }), 'utf8');
+  const client = terminalClient(mock.path, mock.directory);
+  const readScreen = () => client.screen();
+  const waitForFrame = async (before: string, description: string, predicate: (screen: string) => boolean) => {
+    let latest = before;
+    try {
+      await waitFor(() => {
+        latest = readScreen();
+        return latest !== before && predicate(latest);
+      }, 5000);
+    } catch {
+      throw new Error(`Timed out waiting for ${description}.\nBefore frame:\n${before}\nLatest frame:\n${latest}\nDiagnostics:\n${client.diagnostics()}`);
+    }
+    return latest;
+  };
+  try {
+    try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
+    catch { throw new Error(`Selected root readiness gate failed:\n${client.diagnostics()}`); }
+    let before = readScreen();
+    client.keys('i');
+    let frame = await waitForFrame(before, 'Agent Info summary', screen => screen.includes('Agent info · root'));
+    before = frame;
+    client.keys('f');
+    frame = await waitForFrame(before, 'Agent Info fields picker', screen => screen.includes('Agent Info visibility · all agents · CLIENT ONLY'));
+    before = frame;
+    client.keys('s');
+    frame = await waitForFrame(before, 'return to Agent Info after saving without changes', screen =>
+      screen.includes('Agent info · root') && !screen.includes('Agent Info visibility · all agents'));
+    expect(frame).toContain('Agent info · root');
+    await client.visible('Saved');
+    const saved = JSON.parse(await readFile(configPath, 'utf8'));
+    expect(saved.agentInfoVisibleFields).toEqual(rules);
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 

@@ -102,6 +102,10 @@ test('legacy workspace category rules remain scoped to cwd and Overview All can 
   const legacyOff = { path: '', scope: 'category' as const, categoryId: 'workspace', visible: false };
   const legacyOn = { ...legacyOff, visible: true };
   expect(agentInfoRuleState('/settings/cwd', [legacyOff], defaults)).toBe(false);
+  const summary = renderAgentInfo(record, false, [legacyOff], false, undefined, defaults);
+  expect(summary).toMatch(/OVERVIEW\n  Model:\s+m-test\n  Harness:\s+h-test\n  Provider:\s+p-test/);
+  expect(summary).not.toContain('Working directory:');
+  expect(summary).not.toContain('WORKSPACE');
   expect(agentInfoRuleState('/settings/cwd/future', [legacyOn])).toBe(true);
   expect(agentInfoRuleState('/settings/model', [legacyOff], defaults)).toBe(true);
   expect(agentInfoRuleState('/settings/provider', [legacyOff], defaults)).toBe(true);
