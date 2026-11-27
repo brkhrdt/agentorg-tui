@@ -25,14 +25,15 @@ test('legacy workspace/extensions category rules and broad extension subtrees ro
     const named = agentInfoCategoryForParts(['settings', 'extensions', 'named']);
     const sibling = agentInfoCategoryForParts(['settings', 'extensions', 'sibling']);
     const namedField = '/settings/extensions/named/field';
+    const siblingField = '/settings/extensions/sibling/field';
     expect(agentInfoRuleState(namedField, [legacyExtensions], [namedField])).toBe(true);
-    expect(agentInfoRuleState(namedField, [broadExtensions])).toBe(false);
+    expect(agentInfoRuleState(namedField, [broadExtensions], [namedField])).toBe(false);
     const namedAll = toggleAgentInfoCategoryRule(named.id, named.scopePath, rules, 'none');
     expect(namedAll).toContainEqual(legacyWorkspace);
     expect(namedAll).toContainEqual(legacyExtensions);
     expect(namedAll).toContainEqual(broadExtensions);
     expect(agentInfoRuleState(namedField, namedAll, [], named.id)).toBe(true);
-    expect(agentInfoRuleState('/settings/extensions/sibling/field', namedAll, [], sibling.id)).toBe(false);
+    expect(agentInfoRuleState(siblingField, namedAll, [siblingField], sibling.id)).toBe(false);
   } finally { await mock.close(); }
 });
 

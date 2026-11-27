@@ -121,7 +121,7 @@ test('picker exposes named and empty extension namespaces without global extensi
   const nodes = agentInfoCatalog([record]);
   const sections = agentInfoPickerSections(nodes);
   const ids = agentInfoCategories(nodes).map(category => category.id);
-  expect(ids).not.toContain('extensions');
+  expect(ids).toContain('extensions'); // Keep legacy category identity in the inventory; omit its global picker projection.
   expect(sections.some(section => section.category.id === 'extensions')).toBe(false);
   expect(sections.flatMap(section => section.nodes).some(node => node.path === '/settings/extensions')).toBe(false);
 
@@ -130,6 +130,12 @@ test('picker exposes named and empty extension namespaces without global extensi
   expect(named.category.label).toContain('EXTENSION');
   expect(named.equivalentSubtreePath).toBe('/settings/extensions/named-namespace');
   expect(named.nodes.some(node => node.path === '/settings/extensions/named-namespace/namedField')).toBe(true);
+
+  const legacyExtensionsOff = { path: '', scope: 'category' as const, categoryId: 'extensions', visible: false };
+  const namedField = '/settings/extensions/named-namespace/namedField';
+  expect(agentInfoRuleState('/settings/extensions', [legacyExtensionsOff], ['/settings/extensions'])).toBe(false);
+  expect(agentInfoRuleState('/settings/extensions/', [legacyExtensionsOff], ['/settings/extensions/'])).toBe(false);
+  expect(agentInfoRuleState(namedField, [legacyExtensionsOff], [namedField])).toBe(true);
 
   const emptyCategory = agentInfoCategoryForParts(['settings', 'extensions', '']);
   expect(emptyCategory.id).not.toBe('extensions');
