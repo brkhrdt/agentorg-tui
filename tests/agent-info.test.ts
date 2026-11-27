@@ -152,6 +152,25 @@ test('picker exposes named and empty extension namespaces without global extensi
   expect(empty.nodes.some(node => node.path === '/settings/extensions//emptyField')).toBe(true);
 });
 
+test('legacy Extensions category falls back to the empty namespace and explicit All preserves broad rules', () => {
+  const empty = agentInfoCategoryForParts(['settings', 'extensions', '']);
+  const named = agentInfoCategoryForParts(['settings', 'extensions', 'named']);
+  const emptyField = '/settings/extensions//emptyField';
+  const namedField = '/settings/extensions/named/namedField';
+  const legacyExtensions = { path: '', scope: 'category' as const, categoryId: 'extensions', visible: false };
+  const broadExtensions = { path: '/settings/extensions', scope: 'subtree' as const, visible: false };
+
+  expect(agentInfoRuleState(emptyField, [legacyExtensions], [emptyField], empty.id)).toBe(false);
+  expect(agentInfoRuleState(namedField, [legacyExtensions], [namedField], named.id)).toBe(true);
+  expect(agentInfoRuleState(emptyField, [legacyExtensions, broadExtensions], [emptyField], empty.id)).toBe(false);
+
+  const emptyAll = toggleAgentInfoCategoryRule(empty.id, empty.scopePath, [legacyExtensions, broadExtensions], 'none');
+  expect(emptyAll).toContainEqual(legacyExtensions);
+  expect(emptyAll).toContainEqual(broadExtensions);
+  expect(agentInfoRuleState(emptyField, emptyAll, [emptyField], empty.id)).toBe(true);
+  expect(agentInfoRuleState(namedField, emptyAll, [namedField], named.id)).toBe(false);
+});
+
 test('global catalog unions agents, applies future-safe subtree rules, and treats arrays as one field', () => {
   const one = agent('one', null, { settings: { harness: 'fixture', extensions: { comet: { skills: ['alpha'], nested: { ready: true } } } } });
   const two = agent('two', null, { settings: { harness: 'fixture', extensions: { comet: { skills: ['beta'], newField: 'later' }, other: { value: 3 } } } });
