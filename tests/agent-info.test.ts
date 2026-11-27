@@ -171,6 +171,22 @@ test('legacy Extensions category falls back to the empty namespace and explicit 
   expect(agentInfoRuleState(namedField, emptyAll, [namedField], named.id)).toBe(false);
 });
 
+test('legacy category fallback precedence is path-scoped and independent of rule order', () => {
+  const legacyWorkspaceOff = { path: '', scope: 'category' as const, categoryId: 'workspace', visible: false };
+  const overviewOn = { path: '', scope: 'category' as const, categoryId: 'overview', visible: true };
+  for (const rules of [[overviewOn, legacyWorkspaceOff], [legacyWorkspaceOff, overviewOn]]) {
+    expect(agentInfoRuleState('/settings/cwd', rules, [], 'overview')).toBe(false);
+    expect(agentInfoRuleState('/settings/model', rules, [], 'overview')).toBe(true);
+  }
+
+  const legacyExtensionsOff = { path: '', scope: 'category' as const, categoryId: 'extensions', visible: false };
+  const empty = agentInfoCategoryForParts(['settings', 'extensions', '']);
+  const emptyOn = { path: '', scope: 'category' as const, categoryId: empty.id, visible: true };
+  for (const rules of [[emptyOn, legacyExtensionsOff], [legacyExtensionsOff, emptyOn]]) {
+    expect(agentInfoRuleState('/settings/extensions//emptyField', rules, [], empty.id)).toBe(true);
+  }
+});
+
 test('global catalog unions agents, applies future-safe subtree rules, and treats arrays as one field', () => {
   const one = agent('one', null, { settings: { harness: 'fixture', extensions: { comet: { skills: ['alpha'], nested: { ready: true } } } } });
   const two = agent('two', null, { settings: { harness: 'fixture', extensions: { comet: { skills: ['beta'], newField: 'later' }, other: { value: 3 } } } });
