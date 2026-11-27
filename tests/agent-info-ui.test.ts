@@ -10,7 +10,7 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     metadata: { longValue: 'x'.repeat(250) + 'WRAPPED_END' },
     futureField: 'TAIL_ORIGINAL',
   });
-  const worker = agent('worker', 'root', { sessionId: 'worker-session', sessionNumber: 1 });
+  const worker = agent('worker', 'root', { sessionId: 'worker-session', sessionNumber: 1, settings: { harness: 'fixture', env: { VAR_0: 'worker-value-0' } } });
   let agents = [root, worker];
   const requests: string[] = [];
   const mock = await mockServer((socket, request) => {
@@ -33,7 +33,7 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     await client.visible('  worker');
     client.keys('\x1b[B'); await waitFor(() => client.cell(3, 0)?.getBgColor() === 4);
     client.keys('i'); await client.visible('Agent info · worker');
-    client.keys('a'); await visibleField('Session ID', 'worker-session');
+    client.keys('a'); await visibleField('Session ID', 'worker-session'); await visibleField('env.VAR_0', 'worker-value-0');
     expect(client.screen()).not.toContain('root-session');
     client.keys('\x1b'); await client.visible('LATEST TRACKED EVENT');
     client.keys('\x1b[A'); await waitFor(() => client.cell(2, 0)?.getBgColor() === 4);
@@ -41,12 +41,13 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     await client.visible('i  View all agent info');
     client.keys('i'); await client.visible('Agent info · coordinator');
     client.keys('a'); await visibleField('Session ID', 'root-session');
+    await visibleField('env.VAR_0', 'value-0'); // Confirm Show All is active before the JSON round-trip.
     await client.visible('PgUp/PgDn page'); capture('show-all summary before raw JSON');
     expect(client.screen()).not.toContain('Enter open');
     client.keys('j'); await client.visible('"parentId": null'); capture('raw JSON after j');
     client.keys('\x1b[F'); await client.visible('"sessionId": "root-session"'); capture('raw JSON after End');
     client.keys('j'); await client.visible('@coordinator'); capture('summary after j');
-    await client.visible('0 fields hidden · all fields shown temporarily');
+    await visibleField('env.VAR_0', 'value-0');
     client.keys('\x1b[6~');
     try { await waitFor(() => /VAR_20:\s+value-20/.test(client.screen())); }
     catch { throw new Error(`Missing VAR_20 after PgDn; checkpoints:\n${checkpoints.join('\n---\n')}\nAfter PgDn:\n${client.diagnostics()}`); }
@@ -65,6 +66,7 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     client.keys('\r'); await client.visible('Agent info · renamed-live'); // Restore the info menu selection.
     await client.visible('fields hidden · a show all · f choose fields');
     expect(client.screen()).not.toContain('0 fields hidden · all fields shown temporarily');
+    client.keys('a'); await visibleField('Removed', 'null');
     update({ removedAt: 'archive-time', state: 'stopped' });
     await visibleField('Removed', 'archive-time'); // Keep the inspected ID even when it leaves the tree.
     agents = [worker];
