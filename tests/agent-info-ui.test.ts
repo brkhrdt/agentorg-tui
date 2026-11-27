@@ -262,9 +262,9 @@ test('category All follows displayed state and preserves its selected row and vi
   };
   const isExtensionAll = (frame: ReturnType<typeof readFrame>, checked: ' ' | 'x' | '~') =>
     frame.selected === `[${checked}] All · EXTENSION · generic`;
-  const extensionFieldsAre = (frame: ReturnType<typeof readFrame>, checked: ' ' | 'x') => {
+  const extensionFieldsAre = (frame: ReturnType<typeof readFrame>, firstChecked: ' ' | 'x', secondChecked: ' ' | 'x') => {
     const rows = frame.screen.split('\n').map(line => line.trim());
-    return rows.includes(`[${checked}] first`) && rows.includes(`[${checked}] second`);
+    return rows.includes(`[${firstChecked}] first`) && rows.includes(`[${secondChecked}] second`);
   };
   const waitForFrame = async (
     before: ReturnType<typeof readFrame>,
@@ -316,21 +316,32 @@ test('category All follows displayed state and preserves its selected row and vi
       candidate.selected === '[x] first' && candidate.identity === before.identity && candidate.viewportAnchor === fieldAnchor, 'screen');
 
     before = frame;
+    client.keys('\u001b[B');
+    frame = await waitForFrame(before, 'unchecked second extension field after scrolling it into view', candidate => candidate.selected === '[ ] second');
+    expect(extensionFieldsAre(frame, 'x', ' '), `Both extension fields must be physically visible before returning to All.\n${frame.screen}\n${client.diagnostics()}`).toBe(true);
+    const bothFieldsAnchor = frame.viewportAnchor;
+
+    before = frame;
     client.keys('\u001b[A');
-    frame = await waitForFrame(before, 'extension All becomes mixed after individual field edit with viewport anchor stable', candidate =>
-      isExtensionAll(candidate, '~') && candidate.viewportAnchor === fieldAnchor);
-    expect(frame.viewportAnchor).toBe(fieldAnchor);
+    frame = await waitForFrame(before, 'first extension field while returning to All without scrolling', candidate => candidate.selected === '[x] first');
+    expect(frame.viewportAnchor).toBe(bothFieldsAnchor);
+    before = frame;
+    client.keys('\u001b[A');
+    frame = await waitForFrame(before, 'extension All becomes mixed with both fields visible and viewport stable', candidate =>
+      isExtensionAll(candidate, '~') && extensionFieldsAre(candidate, 'x', ' ')
+      && candidate.viewportAnchor === bothFieldsAnchor);
+    expect(frame.viewportAnchor).toBe(bothFieldsAnchor);
     const allIdentity = frame.identity;
     const allViewportAnchor = frame.viewportAnchor;
     before = frame;
     client.keys(' ');
     frame = await waitForFrame(before, 'All on with both fields checked and selected All row and viewport anchor stable', candidate =>
-      isExtensionAll(candidate, 'x') && extensionFieldsAre(candidate, 'x')
+      isExtensionAll(candidate, 'x') && extensionFieldsAre(candidate, 'x', 'x')
       && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
     before = frame;
     client.keys(' ');
     frame = await waitForFrame(before, 'All off with both fields unchecked and selected All row and viewport anchor stable', candidate =>
-      isExtensionAll(candidate, ' ') && extensionFieldsAre(candidate, ' ')
+      isExtensionAll(candidate, ' ') && extensionFieldsAre(candidate, ' ', ' ')
       && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
     expect(frame.screen).toContain('Agent Info visibility · all agents · CLIENT ONLY');
   } finally { await client.close(); await mock.close(); }
