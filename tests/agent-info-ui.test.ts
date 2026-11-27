@@ -79,32 +79,47 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 
-test('invented extension fields appear in summary and grouped picker, and visibility saves/reopens', async () => {
+test('selecting extension All saves and applies visibility to another agent\'s future field', async () => {
   const fixture = agent('root', null, { settings: { harness: 'fixture', model: 'fixture-model', extensions: { invented_extension: { nested: { flag: 'fixture-secret' } } } } });
+  const second = agent('second', 'root', { settings: { extensions: { invented_extension: { futureField: 'second-only-secret' } } } });
   const mock = await mockServer((socket, request) => {
-    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] });
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [fixture, second], operations: [] });
     else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
   });
   const client = terminalClient(mock.path, mock.directory);
+  const selectedLine = (label: string) => client.screen().split('\n').findIndex((line, row) => line.includes(label) && client.cell(row, 0)?.getBgColor() === 4);
+  const selectRow = async (label: string) => {
+    for (let i = 0; i < 100 && selectedLine(label) < 0; i++) {
+      client.keys('\x1b[A');
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    expect(selectedLine(label), `selected row: ${label}\n${client.diagnostics()}`).toBeGreaterThanOrEqual(0);
+  };
   try {
     try { await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4)); }
     catch { throw new Error(`Selected root readiness gate failed:\n${client.diagnostics()}`); }
+    client.keys('a'); await client.visible('Agent actions · root');
     client.keys('i');
     try { await client.visible('Agent info · root'); }
     catch { throw new Error(`Agent Info did not open after selected root row was ready:\n${client.diagnostics()}`); }
-    client.keys('a'); await client.visible('EXTENSION · invented_extension'); await client.visible('fixture-secret');
-    client.keys('a'); client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
+    client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('All · OVERVIEW');
     await client.visible('All · EXTENSION · invented_extension');
-    await client.visible('EXTENSION · invented_extension');
     client.keys('?'); await client.visible('Keys · agent-info-fields');
     client.keys('\u001b[B'); await client.visible('Keys · agent-info-fields');
     client.keys('\x1b'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    client.keys('\u001b[B'); client.keys(' '); await client.visible('[x] Parent');
+    await selectRow('All · EXTENSION · invented_extension');
+    client.keys(' ');
+    await waitFor(() => selectedLine('[x] All · EXTENSION · invented_extension') >= 0);
     client.keys('s'); await client.visible('Agent info · root');
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
-    await client.visible('[x] Parent');
+    await waitFor(() => selectedLine('[x] All · EXTENSION · invented_extension') >= 0);
     client.keys('\x1b'); await client.visible('Agent info · root');
+    client.keys('\x1b'); await client.visible('Agent actions · root');
+    client.keys('\x1b'); await client.visible('root');
+    client.keys('\u001b[B'); client.keys('a'); await client.visible('Agent actions · second');
+    client.keys('i'); await client.visible('Agent info · second');
+    await client.visible('second-only-secret');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 

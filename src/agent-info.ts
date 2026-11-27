@@ -116,6 +116,13 @@ export function normalizeAgentInfoRules(value: readonly (string | AgentInfoRule)
     ? { path: rule, scope: 'exact', visible: true }
     : { path: rule.path, scope: rule.scope, visible: rule.visible, ...(rule.categoryId ? { categoryId: rule.categoryId } : {}) });
 }
+export function agentInfoNextRuleVisibility(scope: AgentInfoRule['scope'], path: string, rules: readonly (string | AgentInfoRule)[], currentState: 'all' | 'none' | 'mixed', categoryId?: string): boolean {
+  const existing = [...rules].reverse().map(candidate => typeof candidate === 'string'
+    ? { path: candidate, scope: 'exact' as const, visible: true } : candidate)
+    .find(rule => rule.scope === scope && (scope === 'category' ? rule.categoryId === categoryId : rule.path === path));
+  if (existing) return !existing.visible;
+  return currentState !== 'all';
+}
 export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = [], categoryId = agentInfoCategoryForPath(path).id): boolean {
   let best = -1, bestScope = -1;
   let visible = defaults.some(item => item === path || path.startsWith(`${item}/`));

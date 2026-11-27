@@ -22,7 +22,7 @@ import { StructuredEditor, collection, parseTyped, previewValue, valueText, valu
 import type { TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
-import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoSectionRunKey, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
+import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoNextRuleVisibility, agentInfoSectionRunKey, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
 import { layoutChatParts, resolveChatAnchor, visibleChatOrigin, type ChatBlockLayout, type ChatLayoutPart, type ChatViewportAnchor } from './chat-viewport.js';
 
 type KeyAction = { key: string; label: string; run: () => void };
@@ -1267,16 +1267,18 @@ export class UI {
       const categoryId = option.categoryId;
       const categoryState = agentInfoCategories(this.infoPickerNodes).find(category => category.id === categoryId);
       if (!categoryState) return;
-      const allVisible = agentInfoCategoryState(categoryState, this.infoPickerNodes, this.infoDraft, this.infoPickerDefaults) === 'all';
-      this.infoDraft = [...this.infoDraft.filter(rule => rule.scope !== 'category' || rule.categoryId !== categoryId), { path: '', scope: 'category', categoryId, visible: !allVisible }];
+      const state = agentInfoCategoryState(categoryState, this.infoPickerNodes, this.infoDraft, this.infoPickerDefaults);
+      const visible = agentInfoNextRuleVisibility('category', '', this.infoDraft, state, categoryId);
+      this.infoDraft = [...this.infoDraft.filter(rule => rule.scope !== 'category' || rule.categoryId !== categoryId), { path: '', scope: 'category', categoryId, visible }];
       this.infoPickerSelectedPath = `category:${categoryId}`;
       this.infoPickerKeepViewport = true; this.draw(); return;
     }
     const node = this.infoPickerNodes.find(candidate => candidate.path === option.path);
     if (!node) return;
     this.infoPickerSelectedPath = node.path;
-    const allVisible = this.infoPickerGroupState(node) === 'all';
-    const rule: AgentInfoRule = { path: node.path, scope: node.kind === 'group' ? 'subtree' : 'exact', visible: !allVisible };
+    const scope = node.kind === 'group' ? 'subtree' : 'exact';
+    const state = this.infoPickerGroupState(node);
+    const rule: AgentInfoRule = { path: node.path, scope, visible: agentInfoNextRuleVisibility(scope, node.path, this.infoDraft, state) };
     const retained = this.infoDraft.filter(existing => node.kind === 'group'
       ? !(existing.path === node.path && existing.scope === 'subtree')
       : !(existing.path === node.path && existing.scope === 'exact'));

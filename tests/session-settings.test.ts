@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Session } from '../src/session.js';
+import { agentInfoCategoryForParts } from '../src/agent-info.js';
 import { availableTableFields, DEFAULT_LEVELS, DEFAULT_TABLE_FIELDS, Settings } from '../src/settings.js';
 import { agent, event, mockServer, operation, respond, send, waitFor } from './helpers.js';
 
@@ -108,7 +109,19 @@ test('Agent Info rules migrate legacy paths literally and retain typed duplicate
     const typed = await Settings.load(path);
     expect(typed.agentInfoVisibleFields).toEqual(legacy.agentInfoVisibleFields);
     expect(typed.agentInfoDefaultsEnabled).toBe(false); // Legacy explicit paths remain explicit.
-    typed.agentInfoVisibleFields = [{ path: '', scope: 'category', categoryId: 'overview', visible: false }, { path: '/name', scope: 'exact', visible: true }];
+    const longPrefix = '~/'.repeat(180);
+    const collidingLabels = [
+      agentInfoCategoryForParts(['settings', 'extensions', `${longPrefix}a\nb`]),
+      agentInfoCategoryForParts(['settings', 'extensions', `${longPrefix}a b`]),
+    ];
+    expect(collidingLabels[0]!.id.length).toBeGreaterThan(512);
+    expect(collidingLabels[0]!.id).not.toBe(collidingLabels[1]!.id);
+    expect(collidingLabels.map(category => category.label.replace(/[\r\n]/g, ' '))[0]).toBe(collidingLabels[1]!.label.replace(/[\r\n]/g, ' '));
+    typed.agentInfoVisibleFields = [
+      { path: '', scope: 'category', categoryId: collidingLabels[0]!.id, visible: false },
+      { path: '', scope: 'category', categoryId: collidingLabels[1]!.id, visible: true },
+      { path: '/name', scope: 'exact', visible: true },
+    ];
     typed.agentInfoDefaultsEnabled = true;
     await typed.save(path);
     const persistedCategories = await Settings.load(path);
