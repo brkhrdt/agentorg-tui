@@ -89,9 +89,12 @@ test('selecting extension All saves and applies visibility to another agent\'s f
   const client = terminalClient(mock.path, mock.directory);
   const selectedLine = (label: string) => client.screen().split('\n').findIndex((line, row) => line.includes(label) && client.cell(row, 0)?.getBgColor() === 4);
   const selectRow = async (label: string) => {
-    for (let i = 0; i < 100 && selectedLine(label) < 0; i++) {
-      client.keys('\x1b[A');
-      await new Promise(resolve => setTimeout(resolve, 15));
+    for (const key of ['\x1b[A', '\x1b[B']) {
+      for (let i = 0; i < 100 && selectedLine(label) < 0; i++) {
+        client.keys(key);
+        await new Promise(resolve => setTimeout(resolve, 15));
+      }
+      if (selectedLine(label) >= 0) return;
     }
     expect(selectedLine(label), `selected row: ${label}\n${client.diagnostics()}`).toBeGreaterThanOrEqual(0);
   };
