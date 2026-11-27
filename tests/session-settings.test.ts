@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Session } from '../src/session.js';
-import { agentInfoCategoryForParts } from '../src/agent-info.js';
+import { agentInfoCategoryForParts, agentInfoRuleState, toggleAgentInfoCategoryRule } from '../src/agent-info.js';
 import { availableTableFields, DEFAULT_LEVELS, DEFAULT_TABLE_FIELDS, Settings } from '../src/settings.js';
 import { agent, event, mockServer, operation, respond, send, waitFor } from './helpers.js';
 
@@ -90,6 +90,40 @@ test('settings round-trip defaults, level-zero visibility, plugin levels and inv
     expect(legacy.inheritedLevels).toContain('tool.result:mcp__agentorg__get_operation');
     await writeFile(path, '{"levels":{"agent.message":5}}');
     await expect(Settings.load(path)).rejects.toThrow('Invalid rendering level');
+  } finally { await mock.close(); }
+});
+
+test('long escaped category IDs persist without generating an oversized subtree path', async () => {
+  const mock = await mockServer(() => {});
+  try {
+    const configPath = join(mock.directory, 'long-agent-info.json');
+    const namespace = `${'~/'.repeat(520)}comet`;
+    const category = agentInfoCategoryForParts(['settings', 'extensions', namespace]);
+    const boundary = category.scopePath!;
+    expect(boundary.length).toBeGreaterThan(2048);
+    expect(category.id.length).toBeGreaterThan(2048);
+    const broader = { path: '/settings/extensions', scope: 'subtree' as const, visible: true };
+    const toggled = toggleAgentInfoCategoryRule(category.id, boundary, [broader], 'all');
+    expect(toggled).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: false });
+    expect(toggled.every(rule => rule.path.length <= 2048)).toBe(true);
+
+    const settings = await Settings.load(configPath);
+    settings.agentInfoVisibleFields = toggled;
+    await settings.save(configPath);
+    const reloaded = await Settings.load(configPath);
+    expect(reloaded.agentInfoVisibleFields).toEqual(toggled);
+    const field = `${boundary}/nested/value`;
+    expect(agentInfoRuleState(field, reloaded.agentInfoVisibleFields ?? [], [], category.id, boundary)).toBe(false);
+    const sibling = agentInfoCategoryForParts(['settings', 'extensions', `${namespace}-sibling`]);
+    expect(agentInfoRuleState(`${sibling.scopePath}/nested/value`, reloaded.agentInfoVisibleFields ?? [], [], sibling.id, sibling.scopePath)).toBe(true);
+
+    const exact = { path: `${boundary}/nested/value`, scope: 'exact' as const, visible: true };
+    const deeper = { path: `${boundary}/nested`, scope: 'subtree' as const, visible: true };
+    const off = toggleAgentInfoCategoryRule(category.id, boundary, [broader, exact, deeper], 'mixed');
+    expect(off).toContainEqual(exact);
+    expect(off).toContainEqual(deeper);
+    expect(off.filter(rule => rule !== exact && rule !== deeper).every(rule => rule.path.length <= 2048)).toBe(true);
+    expect(agentInfoRuleState(field, off, [], category.id, boundary)).toBe(true); // Exact/deeper exceptions retain precedence.
   } finally { await mock.close(); }
 });
 

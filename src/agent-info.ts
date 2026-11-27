@@ -190,14 +190,15 @@ export function toggleAgentInfoCategoryRule(categoryId: string, equivalentSubtre
     const isAncestor = rule.path !== equivalentSubtreePath && (rule.path === '' || equivalentSubtreePath.startsWith(`${rule.path}/`));
     return rule.scope === 'subtree' && isAncestor && (!best || rule.path.length >= best.path.length) ? rule : best;
   }, undefined) : undefined;
-  const baseline = alias ?? broader ?? category;
+  const baseline = alias ?? category ?? broader;
   const visible = baseline ? !baseline.visible : currentState !== 'all';
   const retained = rules.filter(rule => !(rule.scope === 'category' && rule.categoryId === categoryId)
     && !(equivalentSubtreePath && rule.scope === 'subtree' && rule.path === equivalentSubtreePath));
-  return [...retained, ...(broader && equivalentSubtreePath ? [{ path: equivalentSubtreePath, scope: 'subtree' as const, visible }] : []), { path: '', scope: 'category', categoryId, visible }];
+  return [...retained, { path: '', scope: 'category', categoryId, visible }];
 }
-export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = [], categoryId = agentInfoCategoryForPath(path).id): boolean {
+export function agentInfoRuleState(path: string, rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = [], categoryId = agentInfoCategoryForPath(path).id, categoryScopePath?: string): boolean {
   let best = -1, bestScope = -1;
+  let bestRule: AgentInfoRule | undefined;
   let visible = defaults.some(item => item === path || path.startsWith(`${item}/`));
   let categoryVisible: boolean | undefined;
   for (let i = 0; i < rules.length; i++) {
@@ -209,14 +210,19 @@ export function agentInfoRuleState(path: string, rules: readonly (string | Agent
     }
     const match = rule.scope === 'subtree' ? (path === rule.path || path.startsWith(`${rule.path}/`)) : path === rule.path;
     const scopeRank = rule.scope === 'exact' ? 1 : 0;
-    if (match && (rule.path.length > best || (rule.path.length === best && scopeRank >= bestScope))) { best = rule.path.length; bestScope = scopeRank; visible = rule.visible; }
+    if (match && (rule.path.length > best || (rule.path.length === best && scopeRank >= bestScope))) { best = rule.path.length; bestScope = scopeRank; visible = rule.visible; bestRule = rule; }
   }
+  // Category rules override inherited subtree defaults only; equal-root aliases and more-specific path rules remain authoritative.
+  const boundary = categoryScopePath ?? agentInfoCategoryForPath(path).scopePath ?? path;
+  const bestIsStrictAncestor = bestRule?.scope === 'subtree' && bestRule.path !== boundary
+    && (bestRule.path === '' ? boundary.startsWith('/') : boundary.startsWith(`${bestRule.path}/`));
+  if (categoryVisible !== undefined && (best < 0 || bestIsStrictAncestor)) return categoryVisible;
   return best >= 0 ? visible : categoryVisible ?? visible;
 }
 export function agentInfoCategoryState(category: AgentInfoCategory, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = []): 'all' | 'none' | 'mixed' {
   const fields = nodes.filter(candidate => candidate.category.id === category.id && (candidate.kind === 'field' || candidate.renderable === true));
-  if (!fields.length) return agentInfoRuleState(category.scopePath ?? '', rules, defaults, category.id) ? 'all' : 'none';
-  const states = fields.map(field => agentInfoRuleState(field.path, rules, defaults, category.id));
+  if (!fields.length) return agentInfoRuleState(category.scopePath ?? '', rules, defaults, category.id, category.scopePath) ? 'all' : 'none';
+  const states = fields.map(field => agentInfoRuleState(field.path, rules, defaults, category.id, category.scopePath));
   return states.every(Boolean) ? 'all' : states.some(Boolean) ? 'mixed' : 'none';
 }
 export function agentInfoCatalogGroupState(node: AgentInfoCatalogNode, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = []): 'all' | 'none' | 'mixed' {
