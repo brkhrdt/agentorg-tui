@@ -46,6 +46,7 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     client.keys('j'); await client.visible('"parentId": null'); capture('raw JSON after j');
     client.keys('\x1b[F'); await client.visible('"sessionId": "root-session"'); capture('raw JSON after End');
     client.keys('j'); await client.visible('@coordinator'); capture('summary after j');
+    await client.visible('0 fields hidden · all fields shown temporarily');
     client.keys('\x1b[6~');
     try { await waitFor(() => /VAR_20:\s+value-20/.test(client.screen())); }
     catch { throw new Error(`Missing VAR_20 after PgDn; checkpoints:\n${checkpoints.join('\n---\n')}\nAfter PgDn:\n${client.diagnostics()}`); }
@@ -62,6 +63,8 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     await visibleField('Revision', '2'); await visibleField('Session ID', 'new-session');
     client.keys('\x1b'); await client.visible('Agent actions · renamed-live');
     client.keys('\r'); await client.visible('Agent info · renamed-live'); // Restore the info menu selection.
+    await client.visible('fields hidden · a show all · f choose fields');
+    expect(client.screen()).not.toContain('0 fields hidden · all fields shown temporarily');
     update({ removedAt: 'archive-time', state: 'stopped' });
     await visibleField('Removed', 'archive-time'); // Keep the inspected ID even when it leaves the tree.
     agents = [worker];
