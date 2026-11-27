@@ -355,9 +355,9 @@ test('category All derives from displayed state and clears category-owned path o
     expect(mixedToAll).toContainEqual({ path: '', scope: 'category', categoryId: category.id, visible: true });
     expect(mixedToAll).toContainEqual(broader);
     expect(mixedToAll).toContainEqual(ancestor);
-    expect(mixedToAll).toContainEqual(exception);
+    expect(mixedToAll).not.toContainEqual(exception);
     expect(mixedToAll.some(rule => rule.scope === 'subtree' && rule.path === aliasPath)).toBe(false);
-    expect(agentInfoCategoryState(category, nodes, mixedToAll)).toBe('mixed');
+    expect(agentInfoCategoryState(category, nodes, mixedToAll)).toBe('all');
   }
   for (const allBroadRules of [[broader, ancestor], [ancestor, broader]]) {
     expect(agentInfoCategoryState(category, nodes, allBroadRules)).toBe('all');
