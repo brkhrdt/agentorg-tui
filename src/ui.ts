@@ -838,7 +838,6 @@ export class UI {
         ] : []),
       action('/', 'Jump to agent', () => this.openAgentSearch()), action('a', 'Agent actions', () => this.openActions()), action('v', 'Settings (server / client)', () => this.setView('view')),
       action('l', 'Event visibility / rendering levels', () => this.setView('levels')),
-      action('f', 'Agent Info visibility (CLIENT ONLY)', () => this.openAgentInfoFields('view')),
       action('q', 'Quit client', () => this.close()), back,
     ];
     if (this.view === 'view') return [action('enter', 'Choose selected setting', choose), ...(this.session.serverSettingsCapability ? [action('s', 'Server organization / plugin settings', () => { void this.openServerSettings(); })] : []), action('f', 'Agent Info visibility (CLIENT ONLY)', () => this.openAgentInfoFields('view')), action('t', 'TUI colors (CLIENT ONLY)' , () => this.setView('colors')), action('b', 'Table fields / order', () => this.setView('table-fields')), action('l', 'Event visibility / rendering levels (CLIENT ONLY)', () => this.setView('levels')), action('c', 'Toggle compact tool and steering phases', () => this.toggleCompactToolCalls()), action('h', 'History cache (CLIENT ONLY)', () => this.setView('history-settings')), back];

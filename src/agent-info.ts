@@ -64,8 +64,8 @@ export function agentInfoCategoryForParts(parts: readonly string[]): AgentInfoCa
   const root = parts[0] ?? '';
   const field = parts[1] ?? '';
   if (root === 'settings') {
-    if (field === 'cwd') return { id: 'workspace', label: 'WORKSPACE', scopePath: agentInfoPath(parts.slice(0, 2)) };
-    if (field === 'extensions' && parts[2]) { const scopePath = agentInfoPath(parts.slice(0, 3)); return { id: `extension:${scopePath}`, label: `EXTENSION · ${parts[2]}`, scopePath }; }
+    if (field === 'cwd') return { id: 'overview', label: 'OVERVIEW' };
+    if (field === 'extensions' && parts.length >= 3) { const scopePath = agentInfoPath(parts.slice(0, 3)); return { id: `extension:${scopePath}`, label: `EXTENSION · ${parts[2] || '(empty namespace)'}`, scopePath }; }
     if (field === 'extensions') return { id: 'extensions', label: 'EXTENSIONS' };
     if (['model', 'harness', 'provider'].includes(field) || parts.length === 1) return { id: 'overview', label: 'OVERVIEW' };
     return { id: 'harness-settings', label: 'HARNESS SETTINGS' };
@@ -81,6 +81,12 @@ export function agentInfoCategoryForParts(parts: readonly string[]): AgentInfoCa
 function agentInfoPathParts(path: string): string[] {
   return path.split('/').slice(1).map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
 }
+function isLegacyWorkspacePathParts(parts: readonly string[]): boolean {
+  return parts[0] === 'settings' && parts[1] === 'cwd';
+}
+function isEmptyExtensionNamespacePathParts(parts: readonly string[]): boolean {
+  return parts[0] === 'settings' && parts[1] === 'extensions' && parts.length >= 3 && parts[2] === '';
+}
 export function agentInfoCategoryForPath(path: string): AgentInfoCategory {
   return agentInfoCategoryForParts(agentInfoPathParts(path));
 }
@@ -88,17 +94,14 @@ export function agentInfoCategoryForPath(path: string): AgentInfoCategory {
 export function agentInfoSubtreeOwner(path: string): string | undefined {
   const parts = agentInfoPathParts(path);
   if (!parts.length || (parts[0] === 'settings' && parts.length === 1)) return undefined;
-  if (parts[0] === 'settings' && parts[1] === 'extensions') {
-    if (parts.length === 2) return undefined;
-    if (parts[2] === '') return 'extensions';
-  }
+  if (parts[0] === 'settings' && parts[1] === 'extensions' && parts.length === 2) return undefined;
   return agentInfoCategoryForParts(parts).id;
 }
 export function agentInfoCategories(nodes: readonly AgentInfoCatalogNode[] = []): AgentInfoCategory[] {
   const defaults = [['name'], ['settings', 'cwd'], ['sessionId'], ['revision'], ['settings', 'env'], ['metadata'], ['settings', 'extensions']]
     .map(parts => agentInfoCategoryForParts(parts));
   const categories = [...new Map([...defaults, ...nodes.map(node => node.category)].map(category => [category.id, category])).values()];
-  const priority = ['overview', 'workspace', 'session', 'core:agent', 'harness-settings', 'metadata', 'extensions'];
+  const priority = ['overview', 'session', 'core:agent', 'harness-settings', 'metadata', 'extensions'];
   return categories.sort((a, b) => {
     const ai = priority.indexOf(a.id), bi = priority.indexOf(b.id);
     return (ai < 0 ? priority.length : ai) - (bi < 0 ? priority.length : bi) || a.id.localeCompare(b.id);
@@ -131,7 +134,7 @@ export interface AgentInfoPickerSection {
   relativeRootPath?: string;
 }
 export function agentInfoPickerSections(nodes: readonly AgentInfoCatalogNode[]): AgentInfoPickerSection[] {
-  return agentInfoCategories(nodes).map(category => {
+  return agentInfoCategories(nodes).filter(category => category.id !== 'extensions').map(category => {
     const categoryNodes = nodes.filter(node => node.category.id === category.id);
     const scopeNodes = category.scopePath ? nodes.filter(node => node.path === category.scopePath || node.path.startsWith(`${category.scopePath}/`)) : [];
     const selectableScopeNodes = scopeNodes.filter(node => node.kind === 'field' || node.renderable === true);
@@ -198,7 +201,7 @@ export function toggleAgentInfoPathRule(path: string, scope: 'exact' | 'subtree'
 export function toggleAgentInfoCategoryRule(categoryId: string, _equivalentSubtreePath: string | undefined, rules: readonly AgentInfoRule[], currentState: 'all' | 'none' | 'mixed'): AgentInfoRule[] {
   const visible = currentState !== 'all';
   const retained = rules.filter(rule => {
-    if (rule.scope === 'category') return rule.categoryId !== categoryId;
+    if (rule.scope === 'category') return rule.categoryId !== categoryId && !(categoryId === 'overview' && rule.categoryId === 'workspace');
     if (rule.scope === 'exact') return agentInfoCategoryForPath(rule.path).id !== categoryId;
     return agentInfoSubtreeOwner(rule.path) !== categoryId;
   });
@@ -209,21 +212,33 @@ export function agentInfoRuleState(path: string, rules: readonly (string | Agent
   let bestRule: AgentInfoRule | undefined;
   let visible = defaults.some(item => item === path || path.startsWith(`${item}/`));
   let categoryVisible: boolean | undefined;
+  let legacyWorkspaceVisible: boolean | undefined;
+  let legacyExtensionsVisible: boolean | undefined;
+  const pathParts = agentInfoPathParts(path);
+  const legacyWorkspacePath = isLegacyWorkspacePathParts(pathParts);
+  const emptyExtensionPath = isEmptyExtensionNamespacePathParts(pathParts);
   for (let i = 0; i < rules.length; i++) {
     const candidate = rules[i]!;
     const rule: AgentInfoRule = typeof candidate === 'string' ? { path: candidate, scope: 'exact', visible: true } : candidate;
     if (rule.scope === 'category') {
       if (rule.categoryId === categoryId) categoryVisible = rule.visible;
+      if (legacyWorkspacePath && rule.categoryId === 'workspace') legacyWorkspaceVisible = rule.visible;
+      if (emptyExtensionPath && rule.categoryId === 'extensions') legacyExtensionsVisible = rule.visible;
       continue;
     }
     const match = rule.scope === 'subtree' ? (path === rule.path || path.startsWith(`${rule.path}/`)) : path === rule.path;
     const scopeRank = rule.scope === 'exact' ? 1 : 0;
     if (match && (rule.path.length > best || (rule.path.length === best && scopeRank >= bestScope))) { best = rule.path.length; bestScope = scopeRank; visible = rule.visible; bestRule = rule; }
   }
-  // Exact and category-owned subtree rules are exceptions; category policy replaces cross-category subtree defaults.
-  const categoryOverridesPathRule = !bestRule || (bestRule.scope === 'subtree' && agentInfoSubtreeOwner(bestRule.path) !== categoryId);
-  if (categoryVisible !== undefined && categoryOverridesPathRule) return categoryVisible;
-  return visible;
+  // Exact and category-owned subtree rules are path-local exceptions above all category policy.
+  if (bestRule?.scope === 'exact') return visible;
+  if (bestRule?.scope === 'subtree' && agentInfoSubtreeOwner(bestRule.path) === categoryId) return visible;
+  // Persisted category IDs remain valid fallbacks, scoped to their decoded legacy branches.
+  if (legacyWorkspaceVisible !== undefined) return legacyWorkspaceVisible;
+  if (categoryVisible !== undefined) return categoryVisible;
+  if (legacyExtensionsVisible !== undefined) return legacyExtensionsVisible;
+  // Current category policy outranks broad cross-category subtree/default inheritance.
+  return categoryVisible ?? visible;
 }
 export function agentInfoCategoryState(category: AgentInfoCategory, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = []): 'all' | 'none' | 'mixed' {
   const fields = nodes.filter(candidate => candidate.category.id === category.id && (candidate.kind === 'field' || candidate.renderable === true));
@@ -259,7 +274,7 @@ function valueLines(value: unknown, indent: number, label: string): string[] {
 export function renderAgentInfo(agent: Agent, raw = false, visibleFields?: readonly (string | AgentInfoRule)[], showAll = false, colors?: { heading: string; status: string }, defaultFields: readonly string[] = []): string {
   const style = (text: string): string => {
     if (!colors) return text;
-    const headings = new Set(['OVERVIEW', 'WORKSPACE', 'SESSION', 'AGENT', 'HARNESS SETTINGS', 'METADATA / PLUGIN STATE']);
+    const headings = new Set(['OVERVIEW', 'SESSION', 'AGENT', 'HARNESS SETTINGS', 'METADATA / PLUGIN STATE']);
     return text.split('\n').map((line, index) => {
       if (!line) return '';
       const literal = blessedLiteral(line);
