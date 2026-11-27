@@ -23,6 +23,8 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     await waitFor(() => new RegExp(`${esc(label)}:\\s*${esc(value)}`).test(client.screen()));
   };
+  const checkpoints: string[] = [];
+  const capture = (label: string) => checkpoints.push(`${label}\n${client.diagnostics()}`);
   const update = (patch: Partial<typeof root>) => {
     root = { ...root, ...patch }; agents = [root, worker];
     for (const socket of mock.sockets) send(socket, event(++seq, 'agent.modified', root));
@@ -39,12 +41,14 @@ test('agent info: direct/contextual access, JSON, scrolling, live identity and b
     await client.visible('i  View all agent info');
     client.keys('i'); await client.visible('Agent info · coordinator');
     client.keys('a'); await visibleField('Session ID', 'root-session');
-    await client.visible('PgUp/PgDn page');
+    await client.visible('PgUp/PgDn page'); capture('show-all summary before raw JSON');
     expect(client.screen()).not.toContain('Enter open');
-    client.keys('j'); await client.visible('"parentId": null');
-    client.keys('\x1b[F'); await client.visible('"sessionId": "root-session"');
-    client.keys('j'); await client.visible('@coordinator');
-    client.keys('\x1b[6~'); await waitFor(() => /VAR_20:\s+value-20/.test(client.screen()));
+    client.keys('j'); await client.visible('"parentId": null'); capture('raw JSON after j');
+    client.keys('\x1b[F'); await client.visible('"sessionId": "root-session"'); capture('raw JSON after End');
+    client.keys('j'); await client.visible('@coordinator'); capture('summary after j');
+    client.keys('\x1b[6~');
+    try { await waitFor(() => /VAR_20:\s+value-20/.test(client.screen())); }
+    catch { throw new Error(`Missing VAR_20 after PgDn; checkpoints:\n${checkpoints.join('\n---\n')}\nAfter PgDn:\n${client.diagnostics()}`); }
     expect(client.screen()).not.toContain('@coordinator');
     client.keys('\x1b[F'); await client.visible('TAIL_ORIGINAL');
     await client.visible('WRAPPED_END');
@@ -78,7 +82,10 @@ test('invented extension fields appear in summary and grouped picker, and visibi
   });
   const client = terminalClient(mock.path, mock.directory);
   try {
-    await client.visible('root'); client.keys('i'); await client.visible('Agent info · root');
+    await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4));
+    client.keys('i');
+    try { await client.visible('Agent info · root'); }
+    catch { throw new Error(`Agent Info did not open after selected root row was ready:\n${client.diagnostics()}`); }
     client.keys('a'); await client.visible('EXTENSION · invented_extension'); await client.visible('fixture-secret');
     client.keys('a'); client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('EXTENSION · invented_extension');
@@ -90,6 +97,25 @@ test('invented extension fields appear in summary and grouped picker, and visibi
     client.keys('f'); await client.visible('Agent Info visibility · all agents · CLIENT ONLY');
     await client.visible('[x] Parent');
     client.keys('\x1b'); await client.visible('Agent info · root');
+  } finally { await client.close(); await mock.close(); }
+}, 20_000);
+
+test('diagnostic: early Agent Info input is distinguished from routing after a selected root is ready', async () => {
+  const fixture = agent('root');
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') setTimeout(() => respond(socket, request.id, { seq: 0, agents: [fixture], operations: [] }), 300);
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+  });
+  const client = terminalClient(mock.path, mock.directory);
+  try {
+    await client.visible('No active agents.');
+    const emptyFrame = client.diagnostics();
+    client.keys('i'); // Deliberately too early: there is no selected agent yet.
+    await waitFor(() => client.screen().split('\n').some((line, row) => /^\s*root(?:\s|$)/.test(line) && client.cell(row, 0)?.getBgColor() === 4));
+    const readyFrame = client.diagnostics();
+    client.keys('i');
+    try { await client.visible('Agent info · root'); }
+    catch { throw new Error(`Post-readiness Agent Info routing failed. Before snapshot:\n${emptyFrame}\nSelected root ready:\n${readyFrame}\nAfter second i:\n${client.diagnostics()}`); }
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
 

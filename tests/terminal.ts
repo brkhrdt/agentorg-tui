@@ -16,6 +16,10 @@ export function terminalClient(socket: string, directory: string, { cols = 120, 
   const keys = (text: string) => child.stdin.write(text);
   return {
     keys, screen,
+    diagnostics() {
+      const buffer = terminal.buffer.active;
+      return JSON.stringify({ cursor: { x: buffer.cursorX, y: buffer.cursorY }, viewportY: buffer.viewportY, baseY: buffer.baseY, screen: screen() }, null, 2);
+    },
     async flush() { await new Promise<void>(resolve => terminal.write('', resolve)); },
     cursor() { return { x: terminal.buffer.active.cursorX, y: terminal.buffer.active.cursorY }; },
     cell(row: number, column: number) { return terminal.buffer.active.getLine(row)?.getCell(column); },
