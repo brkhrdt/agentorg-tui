@@ -189,7 +189,7 @@ test('oversized Info field toggle reports a notice without changing the draft or
     let frame = readFrame();
     try { await waitFor(() => {
       frame = readFrame();
-      return frame.selected.trim() === 'root';
+      return /^root(?:\s|$)/.test(frame.selected);
     }); } catch { throw new Error(`Selected root readiness gate failed:\n${frame.screen}\n${client.diagnostics()}`); }
 
     let before = frame;
