@@ -262,6 +262,10 @@ test('category All follows displayed state and preserves its selected row and vi
   };
   const isExtensionAll = (frame: ReturnType<typeof readFrame>, checked: ' ' | 'x' | '~') =>
     frame.selected === `[${checked}] All · EXTENSION · generic`;
+  const extensionFieldsAre = (frame: ReturnType<typeof readFrame>, checked: ' ' | 'x') => {
+    const rows = frame.screen.split('\n').map(line => line.trim());
+    return rows.includes(`[${checked}] first`) && rows.includes(`[${checked}] second`);
+  };
   const waitForFrame = async (
     before: ReturnType<typeof readFrame>,
     description: string,
@@ -313,17 +317,21 @@ test('category All follows displayed state and preserves its selected row and vi
 
     before = frame;
     client.keys('\u001b[A');
-    frame = await waitForFrame(before, 'extension All becomes mixed after individual field edit', candidate => isExtensionAll(candidate, '~'));
+    frame = await waitForFrame(before, 'extension All becomes mixed after individual field edit with viewport anchor stable', candidate =>
+      isExtensionAll(candidate, '~') && candidate.viewportAnchor === fieldAnchor);
+    expect(frame.viewportAnchor).toBe(fieldAnchor);
     const allIdentity = frame.identity;
     const allViewportAnchor = frame.viewportAnchor;
     before = frame;
     client.keys(' ');
-    frame = await waitForFrame(before, 'All on with selected All row and viewport anchor stable', candidate =>
-      isExtensionAll(candidate, 'x') && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
+    frame = await waitForFrame(before, 'All on with both fields checked and selected All row and viewport anchor stable', candidate =>
+      isExtensionAll(candidate, 'x') && extensionFieldsAre(candidate, 'x')
+      && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
     before = frame;
     client.keys(' ');
-    frame = await waitForFrame(before, 'All off with selected All row and viewport anchor stable', candidate =>
-      isExtensionAll(candidate, ' ') && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
+    frame = await waitForFrame(before, 'All off with both fields unchecked and selected All row and viewport anchor stable', candidate =>
+      isExtensionAll(candidate, ' ') && extensionFieldsAre(candidate, ' ')
+      && candidate.identity === allIdentity && candidate.viewportAnchor === allViewportAnchor, 'screen');
     expect(frame.screen).toContain('Agent Info visibility · all agents · CLIENT ONLY');
   } finally { await client.close(); await mock.close(); }
 }, 20_000);
