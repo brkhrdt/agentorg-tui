@@ -117,7 +117,9 @@ test('diagnostic: key handling in the empty tree is distinct from post-readiness
     client.keys('a'); await client.visible('Create root');
     client.keys('?'); await client.visible('Keys · actions');
     client.keys('\x1b'); await client.visible('Agent actions · empty organization');
-    client.keys('\x1b'); await client.visible('No active agents.');
+    client.keys('\x1b');
+    try { await client.visible('i info  a actions'); }
+    catch { throw new Error(`Failed to return to tree before early i input:\n${client.diagnostics()}`); }
     client.keys('i');
     client.keys('?'); await client.visible('Keys · tree'); // Proves the empty-tree `i` was processed as a no-op.
     client.keys('\x1b'); await client.visible('No active agents.');
