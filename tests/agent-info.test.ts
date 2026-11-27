@@ -280,6 +280,15 @@ test('equivalent namespace roots keep a separate exact control when another agen
   expect(agentInfoCategoryState(metadata, noMetadataNodes, [{ path: '/metadata', scope: 'subtree', visible: true }])).toBe('all');
 });
 
+test('category rules preserve category-local subtree exceptions without a scope root', () => {
+  const category = agentInfoCategoryForParts(['settings', 'env', 'VAR']);
+  const categoryOff = { path: '', scope: 'category' as const, categoryId: category.id, visible: false };
+  const local = { path: '/settings/env', scope: 'subtree' as const, visible: true };
+  const field = '/settings/env/VAR';
+  expect(agentInfoRuleState(field, [local, categoryOff], [], category.id)).toBe(true);
+  expect(agentInfoRuleState(field, [{ path: '/settings', scope: 'subtree', visible: true }, categoryOff], [], category.id)).toBe(false);
+});
+
 test('category rules override only broader subtree ancestors, not aliases or descendant exceptions', () => {
   const category = agentInfoCategoryForParts(['settings', 'extensions', 'comet']);
   const boundary = '/settings/extensions/comet';

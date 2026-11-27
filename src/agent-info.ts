@@ -212,7 +212,10 @@ export function agentInfoRuleState(path: string, rules: readonly (string | Agent
   const boundary = categoryScopePath ?? agentInfoCategoryForPath(path).scopePath ?? path;
   const bestIsStrictAncestor = bestRule?.scope === 'subtree' && bestRule.path !== boundary
     && (bestRule.path === '' ? boundary.startsWith('/') : boundary.startsWith(`${bestRule.path}/`));
-  if (categoryVisible !== undefined && (best < 0 || bestIsStrictAncestor)) return categoryVisible;
+  const bestIsCategoryLocalSubtree = bestRule?.scope === 'subtree'
+    && agentInfoCategoryForPath(bestRule.path).id === categoryId
+    && agentInfoCategoryForPath(`${bestRule.path}/__agent_info_probe__`).id === categoryId;
+  if (categoryVisible !== undefined && (best < 0 || (bestIsStrictAncestor && !bestIsCategoryLocalSubtree))) return categoryVisible;
   return best >= 0 ? visible : categoryVisible ?? visible;
 }
 export function agentInfoCategoryState(category: AgentInfoCategory, nodes: readonly AgentInfoCatalogNode[], rules: readonly (string | AgentInfoRule)[], defaults: readonly string[] = []): 'all' | 'none' | 'mixed' {

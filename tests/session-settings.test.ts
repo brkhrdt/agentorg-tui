@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Session } from '../src/session.js';
-import { agentInfoCategoryForParts, agentInfoRuleState, toggleAgentInfoCategoryRule } from '../src/agent-info.js';
+import { agentInfoCategoryForParts, agentInfoRuleState, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule } from '../src/agent-info.js';
 import { availableTableFields, DEFAULT_LEVELS, DEFAULT_TABLE_FIELDS, Settings } from '../src/settings.js';
 import { agent, event, mockServer, operation, respond, send, waitFor } from './helpers.js';
 
@@ -124,6 +124,31 @@ test('long escaped category IDs persist without generating an oversized subtree 
     expect(off).toContainEqual(deeper);
     expect(off.filter(rule => rule !== exact && rule !== deeper).every(rule => rule.path.length <= 2048)).toBe(true);
     expect(agentInfoRuleState(field, off, [], category.id, boundary)).toBe(true); // Exact/deeper exceptions retain precedence.
+  } finally { await mock.close(); }
+});
+
+test('nested Agent Info exact and subtree rules over 2048 characters survive Settings round-trip', async () => {
+  const mock = await mockServer(() => {});
+  try {
+    const configPath = join(mock.directory, 'long-path-agent-info.json');
+    const namespace = `${'~/'.repeat(520)}comet`;
+    const category = agentInfoCategoryForParts(['settings', 'extensions', namespace]);
+    const boundary = category.scopePath!;
+    const nested = `${boundary}/nested`;
+    const leaf = `${nested}/leaf`;
+    expect(nested.length).toBeGreaterThan(2048);
+    expect(leaf.length).toBeGreaterThan(2048);
+    const exact = toggleAgentInfoPathRule(leaf, 'exact', [], 'all');
+    const rules = toggleAgentInfoPathRule(nested, 'subtree', exact, 'none');
+
+    const settings = await Settings.load(configPath);
+    settings.agentInfoVisibleFields = rules;
+    await settings.save(configPath);
+    const reloaded = await Settings.load(configPath);
+    expect(reloaded.agentInfoVisibleFields).toEqual(rules);
+    const reloadedRules = reloaded.agentInfoVisibleFields ?? [];
+    expect(agentInfoRuleState(leaf, reloadedRules, [], category.id, boundary)).toBe(false);
+    expect(agentInfoRuleState(`${nested}/other`, reloadedRules, [], category.id, boundary)).toBe(true);
   } finally { await mock.close(); }
 });
 
