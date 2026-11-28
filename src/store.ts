@@ -192,6 +192,11 @@ export class QueuedPromptPresentation {
       associate: operation => {
         if (operation.agentId !== agentId || operation.type !== 'agent.prompt') return;
         const provisionalAlreadyVisible = admission.expiredProvisionalId === operation.id;
+        const differentProvisional = admission.provisionalOperationId !== undefined && admission.provisionalOperationId !== operation.id;
+        if (differentProvisional && admission.timer) {
+          clearTimeout(admission.timer);
+          admission.timer = undefined;
+        }
         admission.confirmedOperationId = operation.id;
         admission.provisionalOperationId = undefined;
         admission.provisionalRetired = undefined;

@@ -87,6 +87,26 @@ describe('state and transcripts', () => {
       vi.useRealTimers();
     }
   });
+  test('different RPC ID receives a fresh full grace after provisional matching', () => {
+    vi.useFakeTimers();
+    const presentation = new QueuedPromptPresentation();
+    try {
+      const admission = presentation.deferIdleAdmission('root', 'same', []);
+      const provisional = { ...operation('queued'), id: 'provisional-A', agentId: 'root', input: { text: 'same' } };
+      const confirmed = { ...operation('queued'), id: 'confirmed-B', agentId: 'root', input: { text: 'same' } };
+      expect(presentation.queuedCount('root', [provisional])).toBe(0);
+      vi.advanceTimersByTime(390);
+      admission.associate(confirmed);
+      expect(presentation.queuedCount('root', [confirmed])).toBe(0);
+      vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS - 1);
+      expect(presentation.queuedCount('root', [confirmed])).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(presentation.queuedCount('root', [confirmed])).toBe(1);
+    } finally {
+      presentation.dispose();
+      vi.useRealTimers();
+    }
+  });
   test('idle admissions bind multiple IDs and retire on running, terminal, and rejection', () => {
     vi.useFakeTimers();
     const presentation = new QueuedPromptPresentation();
