@@ -13,20 +13,48 @@ describe('state and transcripts', () => {
     const onChange = vi.fn();
     const presentation = new QueuedPromptPresentation(onChange);
     try {
-      const existing = { ...operation('queued'), id: 'existing', agentId: 'root', input: { text: 'old' } };
-      const idle = presentation.deferIdleAdmission('root', 'new idle text', [existing]);
+      const existing = { ...operation('queued'), id: 'existing', agentId: 'root', input: { text: 'new idle text' } };
+      const skipped = presentation.deferIdleAdmission('root', 'new idle text', [existing]);
+      const collision = { ...operation('queued'), id: 'collision', agentId: 'root', input: { text: 'new idle text' } };
+      // Known queue prevents any idle grace, even if same-agent state is idle.
+      expect(presentation.queuedCount('root', [existing, collision])).toBe(2);
+      skipped.cancel();
+
+      const idle = presentation.deferIdleAdmission('root', 'new idle text', []);
       const unrelated = { ...operation('queued'), id: 'unrelated', agentId: 'root', input: { text: 'other' } };
-      // An unrelated queue never consumes the pending idle submission grace.
-      expect(presentation.queuedCount('root', [existing, unrelated])).toBe(2);
+      expect(presentation.queuedCount('root', [unrelated])).toBe(1);
       vi.advanceTimersByTime(5000); // RPC admission has not arrived, so no grace has elapsed.
       expect(onChange).not.toHaveBeenCalled();
       const queued = { ...operation('queued'), id: 'idle-op', agentId: 'root', input: { text: 'new idle text' } };
-      expect(presentation.queuedCount('root', [existing, unrelated, queued])).toBe(2);
-      idle.associate(queued); // exact RPC operation ID binds the same admission
-      expect(presentation.queuedCount('root', [existing, unrelated, queued])).toBe(2);
+      expect(presentation.queuedCount('root', [unrelated, queued])).toBe(1);
+      idle.associate(queued); // exact RPC operation ID replaces the provisional text match
+      expect(presentation.queuedCount('root', [unrelated, queued])).toBe(1);
       vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS);
       expect(onChange).toHaveBeenCalledTimes(1); // redraw makes a global-capacity wait visible
-      expect(presentation.queuedCount('root', [existing, unrelated, queued])).toBe(3);
+      expect(presentation.queuedCount('root', [unrelated, queued])).toBe(2);
+    } finally {
+      presentation.dispose();
+      vi.useRealTimers();
+    }
+  });
+  test('RPC ID corrects a provisional collision even if that provisional operation starts first', () => {
+    vi.useFakeTimers();
+    const presentation = new QueuedPromptPresentation();
+    try {
+      const store = new Store();
+      store.install({ seq: 0, agents: [agent('root')], operations: [] });
+      const admission = presentation.deferIdleAdmission('root', 'same text', []);
+      const unrelated = { ...operation('queued'), id: 'unrelated-same-text', agentId: 'root', input: { text: 'same text' } };
+      const intended = { ...operation('queued'), id: 'intended-op', agentId: 'root', input: { text: 'same text' } };
+      store.ingest(event(1, 'operation.changed', unrelated));
+      store.ingest(event(2, 'operation.changed', intended));
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(1); // provisional match
+      store.ingest(event(3, 'operation.changed', { ...unrelated, status: 'running' }));
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(1); // provisional is unhidden, request remains pending
+      admission.associate(intended); // RPC acknowledgement identifies the exact queued ID
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(0);
+      vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(1);
     } finally {
       presentation.dispose();
       vi.useRealTimers();
@@ -36,18 +64,24 @@ describe('state and transcripts', () => {
     vi.useFakeTimers();
     const presentation = new QueuedPromptPresentation();
     try {
-      const a = presentation.deferIdleAdmission('root', 'A', []);
-      const b = presentation.deferIdleAdmission('root', 'B', []);
+      const store = new Store();
+      store.install({ seq: 0, agents: [agent('root')], operations: [] });
+      const a = presentation.deferIdleAdmission('root', 'A', store.operations.values());
+      const b = presentation.deferIdleAdmission('root', 'B', store.operations.values());
       const opA = { ...operation('queued'), id: 'op-A', agentId: 'root', input: { text: 'A' } };
       const opB = { ...operation('queued'), id: 'op-B', agentId: 'root', input: { text: 'B' } };
-      expect(presentation.queuedCount('root', [opA, opB])).toBe(0);
+      store.ingest(event(1, 'operation.changed', opA));
+      store.ingest(event(2, 'operation.changed', opB));
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(0);
       a.associate({ ...opA, status: 'running' });
-      expect(presentation.queuedCount('root', [{ ...opA, status: 'running' }, opB])).toBe(0);
-      b.associate({ ...opB, status: 'queued' });
-      expect(presentation.queuedCount('root', [opB])).toBe(0);
+      store.ingest(event(3, 'operation.changed', { ...opA, status: 'running' }));
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(0); // B only remains queued, and is suppressed
+      b.associate(opB);
+      store.ingest(event(4, 'operation.changed', { ...opB, status: 'completed' }));
       const later = { ...operation('queued'), id: 'later', agentId: 'root', input: { text: 'later' } };
-      b.associate({ ...opB, status: 'completed' });
-      expect(presentation.queuedCount('root', [later])).toBe(1);
+      store.ingest(event(5, 'operation.changed', later));
+      expect(presentation.queuedCount('root', store.operations.values())).toBe(1);
+      expect(vi.getTimerCount()).toBe(0); // running/terminal cleanup cancels both admission timers
 
       const rejected = presentation.deferIdleAdmission('root', 'rejected', []);
       rejected.cancel();

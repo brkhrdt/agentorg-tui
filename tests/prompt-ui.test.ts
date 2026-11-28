@@ -75,6 +75,7 @@ test.each([
   ['prompt', 'Alt+Enter', '\x1b[27;3;13~', true],
 ] as const)('%s keeps the %s admission badge-free until started', async (view, _mode, submitKey, queue) => {
   let pendingAdmission: { socket: any; id: string; params: any } | undefined;
+  let admissionResponded = false;
   const mock = await mockServer((socket, request) => {
     if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root')], operations: [] });
     else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
@@ -100,10 +101,15 @@ test.each([
     // Admission remains queued; deliberately withhold prompt.started/running.
     expect(tui.screen()).not.toContain('queued prompts');
     respond(pendingAdmission!.socket, pendingAdmission!.id, { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } });
-    await waitFor(() => tui.screen().includes('Prompt · barrier') || tui.screen().includes('Chat · barrier'));
+    admissionResponded = true;
+    send(pendingAdmission!.socket, event(5, 'agent.state', { state: 'running' }));
+    send(pendingAdmission!.socket, event(6, 'operation.changed', { ...operation('running'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } }));
+    send(pendingAdmission!.socket, event(7, 'prompt.started', { operationId: 'queued-idle-op', text: 'idle queued draft' }));
+    send(pendingAdmission!.socket, event(8, 'agent.modified', { ...agent('root'), name: 'running-barrier', state: 'running' }));
+    await tui.visible(view === 'chat' ? 'Chat · running-barrier' : 'Prompt · running-barrier');
     expect(tui.screen()).not.toContain('queued prompts');
   } finally {
-    if (pendingAdmission) respond(pendingAdmission.socket, pendingAdmission.id, { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } });
+    if (pendingAdmission && !admissionResponded) respond(pendingAdmission.socket, pendingAdmission.id, { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } });
     await tui.close(); await mock.close();
   }
 });

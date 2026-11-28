@@ -153,17 +153,21 @@ export const IDLE_QUEUE_PRESENTATION_GRACE_MS = 400;
 interface IdleQueueAdmission {
   existing: Set<string>;
   text: string;
-  operationId?: string;
+  provisionalOperationId?: string;
+  provisionalRetired?: boolean;
+  confirmedOperationId?: string;
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** Briefly suppresses only a matching idle submission while its start is pending. */
+/** Briefly suppresses a provisional matching queue until the RPC confirms its operation ID. */
 export class QueuedPromptPresentation {
   private idleAdmissions = new Map<string, IdleQueueAdmission[]>();
   constructor(private readonly onChange: () => void = () => {}) {}
 
   deferIdleAdmission(agentId: string, text: string, operations: Iterable<Operation>): { associate: (operation: Operation) => void; cancel: () => void } {
     const existing = new Set([...operations].filter(operation => operation.agentId === agentId && operation.type === 'agent.prompt' && operation.status === 'queued').map(operation => operation.id));
+    // Existing queued work is deliberate backlog and must remain visible.
+    if (existing.size) return { associate: () => {}, cancel: () => {} };
     const admission: IdleQueueAdmission = { existing, text };
     const admissions = this.idleAdmissions.get(agentId) ?? [];
     admissions.push(admission);
@@ -181,7 +185,9 @@ export class QueuedPromptPresentation {
     return {
       associate: operation => {
         if (operation.agentId !== agentId || operation.type !== 'agent.prompt') return;
-        admission.operationId = operation.id;
+        admission.confirmedOperationId = operation.id;
+        admission.provisionalOperationId = undefined;
+        admission.provisionalRetired = undefined;
         if (operation.status === 'queued') startGrace();
         else remove();
       },
@@ -202,16 +208,34 @@ export class QueuedPromptPresentation {
     const suppressed = new Set<string>();
     const keep: IdleQueueAdmission[] = [];
     for (const admission of admissions) {
-      let operation = admission.operationId ? queued.find(item => item.id === admission.operationId) : undefined;
-      if (admission.operationId && !operation) {
-        const known = all.find(item => item.id === admission.operationId);
+      let operation = admission.confirmedOperationId ? queued.find(item => item.id === admission.confirmedOperationId) : undefined;
+      if (admission.confirmedOperationId && !operation) {
+        const known = all.find(item => item.id === admission.confirmedOperationId);
         if (known) { if (admission.timer) clearTimeout(admission.timer); continue; }
         keep.push(admission);
         continue;
       }
-      if (!operation) operation = queued.find(item => !admission.existing.has(item.id) && !suppressed.has(item.id) && (item.input as any)?.text === admission.text);
+      if (!admission.confirmedOperationId) {
+        if (admission.provisionalRetired) { keep.push(admission); continue; }
+        if (admission.provisionalOperationId) {
+          operation = queued.find(item => item.id === admission.provisionalOperationId);
+          if (!operation) {
+            const known = all.find(item => item.id === admission.provisionalOperationId);
+            if (known) {
+              if (admission.timer) clearTimeout(admission.timer);
+              admission.provisionalRetired = true;
+              keep.push(admission);
+              continue;
+            }
+            keep.push(admission);
+            continue;
+          }
+        } else {
+          operation = queued.find(item => !admission.existing.has(item.id) && !suppressed.has(item.id) && (item.input as any)?.text === admission.text);
+          if (operation) admission.provisionalOperationId = operation.id;
+        }
+      }
       if (!operation) { keep.push(admission); continue; }
-      admission.operationId = operation.id;
       if (!admission.timer) admission.timer = setTimeout(() => {
         const current = this.idleAdmissions.get(agentId)?.filter(item => item !== admission) ?? [];
         if (current.length) this.idleAdmissions.set(agentId, current);
