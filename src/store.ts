@@ -223,6 +223,7 @@ export class QueuedPromptPresentation {
             const known = all.find(item => item.id === admission.provisionalOperationId);
             if (known) {
               if (admission.timer) clearTimeout(admission.timer);
+              admission.timer = undefined;
               admission.provisionalRetired = true;
               keep.push(admission);
               continue;
