@@ -106,8 +106,15 @@ test.each([
     send(pendingAdmission!.socket, event(6, 'operation.changed', { ...operation('running'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } }));
     send(pendingAdmission!.socket, event(7, 'prompt.started', { operationId: 'queued-idle-op', text: 'idle queued draft' }));
     send(pendingAdmission!.socket, event(8, 'agent.modified', { ...agent('root'), name: 'running-barrier', state: 'running' }));
-    await tui.visible(view === 'chat' ? 'Chat · running-barrier' : 'Prompt · running-barrier');
-    expect(tui.screen()).not.toContain('queued prompts');
+    if (view === 'chat') {
+      await tui.visible('Chat · running-barrier');
+      expect(tui.screen()).not.toContain('queued prompts');
+    } else {
+      await tui.visible('running-barrier   running'); // successful Prompt submission returns to the tree
+      tui.keys('\r');
+      await tui.visible('Prompt · running-barrier');
+      expect(tui.screen()).not.toContain('queued prompts');
+    }
   } finally {
     if (pendingAdmission && !admissionResponded) respond(pendingAdmission.socket, pendingAdmission.id, { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } });
     await tui.close(); await mock.close();

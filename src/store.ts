@@ -155,6 +155,7 @@ interface IdleQueueAdmission {
   text: string;
   provisionalOperationId?: string;
   provisionalRetired?: boolean;
+  expiredProvisionalId?: string;
   confirmedOperationId?: string;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -180,16 +181,22 @@ export class QueuedPromptPresentation {
     };
     const startGrace = () => {
       if (admission.timer) return;
-      admission.timer = setTimeout(() => { remove(); this.onChange(); }, IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      admission.timer = setTimeout(() => {
+        admission.timer = undefined;
+        if (admission.confirmedOperationId) remove();
+        else admission.expiredProvisionalId = admission.provisionalOperationId;
+        this.onChange();
+      }, IDLE_QUEUE_PRESENTATION_GRACE_MS);
     };
     return {
       associate: operation => {
         if (operation.agentId !== agentId || operation.type !== 'agent.prompt') return;
+        const provisionalAlreadyVisible = admission.expiredProvisionalId === operation.id;
         admission.confirmedOperationId = operation.id;
         admission.provisionalOperationId = undefined;
         admission.provisionalRetired = undefined;
-        if (operation.status === 'queued') startGrace();
-        else remove();
+        if (operation.status !== 'queued' || provisionalAlreadyVisible) remove();
+        else startGrace();
       },
       cancel: () => { remove(); this.onChange(); },
     };
@@ -216,7 +223,7 @@ export class QueuedPromptPresentation {
         continue;
       }
       if (!admission.confirmedOperationId) {
-        if (admission.provisionalRetired) { keep.push(admission); continue; }
+        if (admission.provisionalRetired || admission.expiredProvisionalId) { keep.push(admission); continue; }
         if (admission.provisionalOperationId) {
           operation = queued.find(item => item.id === admission.provisionalOperationId);
           if (!operation) {
@@ -238,9 +245,12 @@ export class QueuedPromptPresentation {
       }
       if (!operation) { keep.push(admission); continue; }
       if (!admission.timer) admission.timer = setTimeout(() => {
-        const current = this.idleAdmissions.get(agentId)?.filter(item => item !== admission) ?? [];
-        if (current.length) this.idleAdmissions.set(agentId, current);
-        else this.idleAdmissions.delete(agentId);
+        admission.timer = undefined;
+        if (admission.confirmedOperationId) {
+          const current = this.idleAdmissions.get(agentId)?.filter(item => item !== admission) ?? [];
+          if (current.length) this.idleAdmissions.set(agentId, current);
+          else this.idleAdmissions.delete(agentId);
+        } else admission.expiredProvisionalId = admission.provisionalOperationId;
         this.onChange();
       }, IDLE_QUEUE_PRESENTATION_GRACE_MS);
       suppressed.add(operation.id);

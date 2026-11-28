@@ -60,6 +60,33 @@ describe('state and transcripts', () => {
       vi.useRealTimers();
     }
   });
+  test('late RPC confirmation does not re-hide an expired ID; a different ID gets its own grace', () => {
+    vi.useFakeTimers();
+    const presentation = new QueuedPromptPresentation();
+    try {
+      const late = presentation.deferIdleAdmission('root', 'late', []);
+      const provisional = { ...operation('queued'), id: 'provisional', agentId: 'root', input: { text: 'late' } };
+      expect(presentation.queuedCount('root', [provisional])).toBe(0);
+      vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      expect(presentation.queuedCount('root', [provisional])).toBe(1);
+      late.associate(provisional);
+      expect(presentation.queuedCount('root', [provisional])).toBe(1); // same ID stays visible
+
+      const separate = presentation.deferIdleAdmission('root', 'separate', []);
+      const oldCandidate = { ...operation('queued'), id: 'old-candidate', agentId: 'root', input: { text: 'separate' } };
+      expect(presentation.queuedCount('root', [provisional, oldCandidate])).toBe(1);
+      vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      expect(presentation.queuedCount('root', [provisional, oldCandidate])).toBe(2);
+      const confirmed = { ...operation('queued'), id: 'confirmed-new-id', agentId: 'root', input: { text: 'separate' } };
+      separate.associate(confirmed);
+      expect(presentation.queuedCount('root', [provisional, oldCandidate, confirmed])).toBe(2); // old visible, new ID gets fresh grace
+      vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      expect(presentation.queuedCount('root', [provisional, oldCandidate, confirmed])).toBe(3);
+    } finally {
+      presentation.dispose();
+      vi.useRealTimers();
+    }
+  });
   test('idle admissions bind multiple IDs and retire on running, terminal, and rejection', () => {
     vi.useFakeTimers();
     const presentation = new QueuedPromptPresentation();
