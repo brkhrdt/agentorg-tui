@@ -110,7 +110,8 @@ test.each([
       await tui.visible('Chat · running-barrier');
       expect(tui.screen()).not.toContain('queued prompts');
     } else {
-      await tui.visible('running-barrier   running'); // successful Prompt submission returns to the tree
+      await tui.visible('Agent Organization'); // successful Prompt submission returns to the tree
+      await waitFor(() => tui.screen().split('\n').some(line => /running-barrier\s+running/.test(line)));
       tui.keys('\r');
       await tui.visible('Prompt · running-barrier');
       expect(tui.screen()).not.toContain('queued prompts');
