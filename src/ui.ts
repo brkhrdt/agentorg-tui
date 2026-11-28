@@ -19,7 +19,7 @@ import { Session, type LifecycleMethod } from './session.js';
 import { AgentEditor, PODMAN_FIELDS, type AgentField, type ImageScope } from './agent-editor.js';
 import { ServerSettingsEditor } from './server-settings-editor.js';
 import { StructuredEditor, collection, parseTyped, previewValue, valueText, valueType, type ValueType } from './structured-editor.js';
-import type { TreeRow } from './store.js';
+import { QueuedPromptPresentation, type TreeRow } from './store.js';
 import { enablePathKeys, type PathCandidate } from './path-input.js';
 import { filterVolumes, type VolumeChoice } from './volume-input.js';
 import { agentInfoCatalog, agentInfoCatalogGroupState, agentInfoCategoryState, agentInfoCategories, agentInfoPickerRelativeLabels, agentInfoPickerRowScope, agentInfoPickerRowSuffix, agentInfoRuleState, agentInfoPickerSections, agentInfoSectionRunKey, toggleAgentInfoCategoryRule, toggleAgentInfoPathRule, defaultAgentInfoFields, renderAgentInfo, resolveInfoPickerAnchor, restoreListViewportOrigin, type AgentInfoCatalogNode, type AgentInfoRule } from './agent-info.js';
@@ -80,6 +80,7 @@ export function rawEventJsonLabel(eventType: string | undefined, width: number):
 }
 
 export class UI {
+  private queuedPromptPresentation = new QueuedPromptPresentation(() => this.draw());
   private composeKeyInput = (() => {
     const input = new ComposeKeyInput(() => this.view === 'chat' || this.view === 'prompt' || this.view === 'agent-search');
     input.attach(process.stdin);
@@ -2541,11 +2542,18 @@ export class UI {
     this.composer.readInput();
     this.draw();
     const steering = mode === 'default' && !!this.session.activePrompt(agentId);
+    const submitAgent = this.session.store.agents.get(agentId);
+    const idleAdmission = !this.session.activePrompt(agentId) && submitAgent?.state === 'idle'
+      ? this.queuedPromptPresentation.deferIdleAdmission(agentId, submitted, this.session.store.operations.values())
+      : undefined;
     this.showNotice(mode === 'queue' ? 'Queueing prompt…' : mode === 'interrupt' ? 'Interrupting and submitting prompt…' : steering ? 'Sending guidance to active prompt…' : 'Sending interrupting prompt…');
     try {
-      if (mode === 'queue') await this.session.prompt(agentId, submitted, true);
-      else if (mode === 'interrupt') await this.session.prompt(agentId, submitted, false);
+      let admissionOperation;
+      if (mode === 'queue') admissionOperation = await this.session.prompt(agentId, submitted, true);
+      else if (mode === 'interrupt') admissionOperation = await this.session.prompt(agentId, submitted, false);
+      else if (!steering) admissionOperation = await this.session.prompt(agentId, submitted, false);
       else await this.session.sendPromptOrSteer(agentId, submitted);
+      if (admissionOperation) idleAdmission?.associate(admissionOperation);
       const submittedDraftStillCurrent = !!identity && this.composeDraftRevision(identity) === submittedRevision &&
         (identity.kind === 'chat' ? this.chatDrafts.get(identity.id) === submitted : this.promptDraft === submitted);
       if (submittedDraftStillCurrent && identity?.kind === 'chat') {
@@ -2565,6 +2573,7 @@ export class UI {
         if (view === 'prompt' && this.navigationGeneration === submittedNavigation) this.setView('tree');
       }
     } catch (error) {
+      idleAdmission?.cancel();
       const activeIdentity = this.composeIdentity();
       if (mode !== 'default' && identity && activeIdentity && sameComposeIdentity(identity, activeIdentity) &&
           this.composeDraftRevision(identity) === submittedRevision && !this.composer.getValue()) this.composer.setValue(submitted);
@@ -2613,7 +2622,7 @@ export class UI {
     } else { this.commandPanel.setItems([]); this.commandPanel.hide(); }
     const promptLabel = this.view === 'agent-search' ? ' Jump to agent · ' : ' > ';
     const composeAgentId = this.view === 'chat' ? this.chatAgent : this.view === 'prompt' ? this.promptAgent : undefined;
-    const queuedCount = composeAgentId ? this.session.store.queuedPromptCount(composeAgentId) : 0;
+    const queuedCount = composeAgentId ? this.queuedPromptPresentation.queuedCount(composeAgentId, this.session.store.operations.values()) : 0;
     const queueLabel = queuedCount > 0 ? `${queuedCount}x queued prompts ` : '';
     this.promptTop.setContent(clip(`─${promptLabel}${queueLabel}${'─'.repeat(Math.max(0, width - promptLabel.length - queueLabel.length - 1))}`, width));
     this.promptBottom.setContent('─'.repeat(width));
@@ -3067,6 +3076,7 @@ export class UI {
     if (this.pathTimer) clearTimeout(this.pathTimer);
     if (this.composeTimer) clearTimeout(this.composeTimer);
     ++this.pathRequest; ++this.composeRequest;
+    this.queuedPromptPresentation.dispose();
     this.session.close(); this.screen.destroy(); this.composeKeyInput.dispose();
     void this.saveChain.finally(() => process.exit(0));
   }

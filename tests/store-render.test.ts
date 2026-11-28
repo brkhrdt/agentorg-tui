@@ -1,13 +1,65 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
 import { chatGroups, clean, clip, eventText, renderEvent, renderTreeEvent } from '../src/render.js';
 import { Settings } from '../src/settings.js';
-import { Store } from '../src/store.js';
+import { IDLE_QUEUE_PRESENTATION_GRACE_MS, QueuedPromptPresentation, Store } from '../src/store.js';
 import { renderTable } from '../src/table.js';
 import { agent, event, operation } from './helpers.js';
 
 describe('state and transcripts', () => {
+  test('idle grace starts on matching queue admission; delayed queues surface after expiry', () => {
+    vi.useFakeTimers();
+    const onChange = vi.fn();
+    const presentation = new QueuedPromptPresentation(onChange);
+    try {
+      const existing = { ...operation('queued'), id: 'existing', agentId: 'root', input: { text: 'old' } };
+      const idle = presentation.deferIdleAdmission('root', 'new idle text', [existing]);
+      const unrelated = { ...operation('queued'), id: 'unrelated', agentId: 'root', input: { text: 'other' } };
+      // An unrelated queue never consumes the pending idle submission grace.
+      expect(presentation.queuedCount('root', [existing, unrelated])).toBe(2);
+      vi.advanceTimersByTime(5000); // RPC admission has not arrived, so no grace has elapsed.
+      expect(onChange).not.toHaveBeenCalled();
+      const queued = { ...operation('queued'), id: 'idle-op', agentId: 'root', input: { text: 'new idle text' } };
+      expect(presentation.queuedCount('root', [existing, unrelated, queued])).toBe(2);
+      idle.associate(queued); // exact RPC operation ID binds the same admission
+      expect(presentation.queuedCount('root', [existing, unrelated, queued])).toBe(2);
+      vi.advanceTimersByTime(IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      expect(onChange).toHaveBeenCalledTimes(1); // redraw makes a global-capacity wait visible
+      expect(presentation.queuedCount('root', [existing, unrelated, queued])).toBe(3);
+    } finally {
+      presentation.dispose();
+      vi.useRealTimers();
+    }
+  });
+  test('idle admissions bind multiple IDs and retire on running, terminal, and rejection', () => {
+    vi.useFakeTimers();
+    const presentation = new QueuedPromptPresentation();
+    try {
+      const a = presentation.deferIdleAdmission('root', 'A', []);
+      const b = presentation.deferIdleAdmission('root', 'B', []);
+      const opA = { ...operation('queued'), id: 'op-A', agentId: 'root', input: { text: 'A' } };
+      const opB = { ...operation('queued'), id: 'op-B', agentId: 'root', input: { text: 'B' } };
+      expect(presentation.queuedCount('root', [opA, opB])).toBe(0);
+      a.associate({ ...opA, status: 'running' });
+      expect(presentation.queuedCount('root', [{ ...opA, status: 'running' }, opB])).toBe(0);
+      b.associate({ ...opB, status: 'queued' });
+      expect(presentation.queuedCount('root', [opB])).toBe(0);
+      const later = { ...operation('queued'), id: 'later', agentId: 'root', input: { text: 'later' } };
+      b.associate({ ...opB, status: 'completed' });
+      expect(presentation.queuedCount('root', [later])).toBe(1);
+
+      const rejected = presentation.deferIdleAdmission('root', 'rejected', []);
+      rejected.cancel();
+      const unrelated = { ...operation('queued'), id: 'unrelated', agentId: 'root', input: { text: 'unrelated' } };
+      expect(presentation.queuedCount('root', [unrelated])).toBe(1);
+      // Busy Alt+Enter does not call deferIdleAdmission and is immediately visible.
+      expect(new QueuedPromptPresentation().queuedCount('root', [unrelated])).toBe(1);
+    } finally {
+      presentation.dispose();
+      vi.useRealTimers();
+    }
+  });
   test('queued prompt counts follow live operation transitions and resist stale snapshots', () => {
     const store = new Store();
     const first = { ...operation('queued'), id: 'first', agentId: 'root' };

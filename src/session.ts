@@ -760,7 +760,7 @@ export class Session extends EventEmitter {
     await this.prompt(agentId, text);
     return 'prompt';
   }
-  async prompt(agentId: string, text: string, queue = false): Promise<void> {
+  async prompt(agentId: string, text: string, queue = false): Promise<Operation | undefined> {
     if (!text.trim()) return;
     const client = this.client;
     if (!client || !this.status.startsWith('connected')) throw new Error('Server is not connected');
@@ -768,6 +768,7 @@ export class Session extends EventEmitter {
     this.store.putOperation(operation);
     this.emit('notice', `${queue ? 'Prompt queued' : 'Prompt accepted'} · ${operation.id}`);
     void this.watch(client, operation).catch(error => this.emit('notice', error.message));
+    return operation;
   }
   async modifyPodman(params: Record<string, unknown>, imageScope: ImageScope): Promise<void> {
     const client = this.client;

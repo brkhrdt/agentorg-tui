@@ -69,6 +69,46 @@ for (const view of ['prompt', 'chat'] as const) {
 }
 
 test.each([
+  ['chat', 'plain Enter', '\r', false],
+  ['chat', 'Alt+Enter', '\x1b\r', true],
+  ['prompt', 'plain Enter', '\r', false],
+  ['prompt', 'Alt+Enter', '\x1b[27;3;13~', true],
+] as const)('%s keeps the %s admission badge-free until started', async (view, _mode, submitKey, queue) => {
+  let pendingAdmission: { socket: any; id: string; params: any } | undefined;
+  const mock = await mockServer((socket, request) => {
+    if (request.method === 'organization.snapshot') respond(socket, request.id, { seq: 0, agents: [agent('root')], operations: [] });
+    else if (request.method === 'events.history') respond(socket, request.id, { events: [], oldestSeq: 0, latestSeq: 0, expired: false });
+    else if (request.method === 'agent.prompt') {
+      pendingAdmission = { socket, id: request.id, params: request.params };
+      const queued = { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } };
+      send(socket, event(1, 'operation.changed', queued));
+      send(socket, event(2, 'agent.state', { state: 'waiting' }));
+      send(socket, event(3, 'prompt.queued', { text: 'idle queued draft', operationId: queued.id }));
+      // Ordered UI marker is a deterministic barrier after the queued lifecycle frames.
+      send(socket, event(4, 'agent.modified', { ...agent('root'), name: 'barrier' }));
+    }
+  });
+  const tui = terminalClient(mock.path, mock.directory, { cols: 100 });
+  try {
+    await tui.visible('root   idle');
+    tui.keys(view === 'chat' ? 'c' : '\r');
+    await tui.visible(view === 'chat' ? 'Chat · root' : 'Prompt · root');
+    tui.keys('idle queued draft'); tui.keys(submitKey);
+    await waitFor(() => !!pendingAdmission);
+    await tui.visible(view === 'chat' ? 'Chat · barrier' : 'Prompt · barrier');
+    expect(pendingAdmission!.params).toEqual({ agentId: 'root', text: 'idle queued draft', queue });
+    // Admission remains queued; deliberately withhold prompt.started/running.
+    expect(tui.screen()).not.toContain('queued prompts');
+    respond(pendingAdmission!.socket, pendingAdmission!.id, { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } });
+    await waitFor(() => tui.screen().includes('Prompt · barrier') || tui.screen().includes('Chat · barrier'));
+    expect(tui.screen()).not.toContain('queued prompts');
+  } finally {
+    if (pendingAdmission) respond(pendingAdmission.socket, pendingAdmission.id, { ...operation('queued'), id: 'queued-idle-op', agentId: 'root', input: { text: 'idle queued draft' } });
+    await tui.close(); await mock.close();
+  }
+});
+
+test.each([
   ['chat', '\x1b\r', '\x1b[13;5u'],
   ['prompt', '\x1b[27;3;13~', '\x1b[27;5;13~'],
 ] as const)('%s accepts raw Alt-Enter queue and Ctrl-Enter interrupt modes exactly once', async (view, altEnter, ctrlEnter) => {

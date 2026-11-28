@@ -148,6 +148,85 @@ export interface TreeRow { agent: Agent; depth: number }
 type HistoryCacheEntry = { bytes: number; recent: boolean; loadedAt?: number; pending?: boolean; older?: boolean };
 type LivePreviewFallback = { event: ServerEvent; subtype?: string; rendering?: EventRendering; lineage?: ServerEvent[] };
 
+export const IDLE_QUEUE_PRESENTATION_GRACE_MS = 400;
+
+interface IdleQueueAdmission {
+  existing: Set<string>;
+  text: string;
+  operationId?: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** Briefly suppresses only a matching idle submission while its start is pending. */
+export class QueuedPromptPresentation {
+  private idleAdmissions = new Map<string, IdleQueueAdmission[]>();
+  constructor(private readonly onChange: () => void = () => {}) {}
+
+  deferIdleAdmission(agentId: string, text: string, operations: Iterable<Operation>): { associate: (operation: Operation) => void; cancel: () => void } {
+    const existing = new Set([...operations].filter(operation => operation.agentId === agentId && operation.type === 'agent.prompt' && operation.status === 'queued').map(operation => operation.id));
+    const admission: IdleQueueAdmission = { existing, text };
+    const admissions = this.idleAdmissions.get(agentId) ?? [];
+    admissions.push(admission);
+    this.idleAdmissions.set(agentId, admissions);
+    const remove = () => {
+      if (admission.timer) clearTimeout(admission.timer);
+      const current = this.idleAdmissions.get(agentId)?.filter(item => item !== admission) ?? [];
+      if (current.length) this.idleAdmissions.set(agentId, current);
+      else this.idleAdmissions.delete(agentId);
+    };
+    const startGrace = () => {
+      if (admission.timer) return;
+      admission.timer = setTimeout(() => { remove(); this.onChange(); }, IDLE_QUEUE_PRESENTATION_GRACE_MS);
+    };
+    return {
+      associate: operation => {
+        if (operation.agentId !== agentId || operation.type !== 'agent.prompt') return;
+        admission.operationId = operation.id;
+        if (operation.status === 'queued') startGrace();
+        else remove();
+      },
+      cancel: () => { remove(); this.onChange(); },
+    };
+  }
+
+  dispose(): void {
+    for (const admissions of this.idleAdmissions.values()) for (const admission of admissions) if (admission.timer) clearTimeout(admission.timer);
+    this.idleAdmissions.clear();
+  }
+
+  queuedCount(agentId: string, operations: Iterable<Operation>): number {
+    const all = [...operations];
+    const queued = all.filter(operation => operation.agentId === agentId && operation.type === 'agent.prompt' && operation.status === 'queued');
+    const admissions = this.idleAdmissions.get(agentId);
+    if (!admissions?.length) return queued.length;
+    const suppressed = new Set<string>();
+    const keep: IdleQueueAdmission[] = [];
+    for (const admission of admissions) {
+      let operation = admission.operationId ? queued.find(item => item.id === admission.operationId) : undefined;
+      if (admission.operationId && !operation) {
+        const known = all.find(item => item.id === admission.operationId);
+        if (known) { if (admission.timer) clearTimeout(admission.timer); continue; }
+        keep.push(admission);
+        continue;
+      }
+      if (!operation) operation = queued.find(item => !admission.existing.has(item.id) && !suppressed.has(item.id) && (item.input as any)?.text === admission.text);
+      if (!operation) { keep.push(admission); continue; }
+      admission.operationId = operation.id;
+      if (!admission.timer) admission.timer = setTimeout(() => {
+        const current = this.idleAdmissions.get(agentId)?.filter(item => item !== admission) ?? [];
+        if (current.length) this.idleAdmissions.set(agentId, current);
+        else this.idleAdmissions.delete(agentId);
+        this.onChange();
+      }, IDLE_QUEUE_PRESENTATION_GRACE_MS);
+      suppressed.add(operation.id);
+      keep.push(admission);
+    }
+    if (keep.length) this.idleAdmissions.set(agentId, keep);
+    else this.idleAdmissions.delete(agentId);
+    return queued.length - suppressed.size;
+  }
+}
+
 export class Store extends EventEmitter {
   agents = new Map<string, Agent>();
   agentCommands = new Map<string, AgentCommandsState>();
